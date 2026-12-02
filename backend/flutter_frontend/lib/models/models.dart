@@ -151,6 +151,8 @@ class MessageModel {
   final bool isDelivered;
   final bool isRecalled;
   final String? replyMessageId;
+  final String? replyPreview;
+  final String? replySenderId;
   final Map<String, String> reactions;
   final DateTime createdAt;
   final String status; // 'sending', 'sent', 'error'
@@ -187,6 +189,8 @@ class MessageModel {
     this.isPinned = false,
     this.pinnedAt,
     this.replyMessageId,
+    this.replyPreview,
+    this.replySenderId,
     this.reactions = const {},
     required this.createdAt,
     this.status = 'sent',
@@ -255,6 +259,7 @@ class MessageModel {
     final pinnedAtDate = json['pinnedAt'] != null ? DateTime.tryParse(json['pinnedAt'].toString())?.toLocal() : null;
     final statusStr = json['status']?.toString() ?? 'sent';
     final tempId = json['clientTempId']?.toString() ?? json['tempId']?.toString();
+    final reply = json['replyMessage'];
 
     return MessageModel(
       id: json['id']?.toString() ?? '',
@@ -273,6 +278,12 @@ class MessageModel {
       isPinned: pinned,
       pinnedAt: pinnedAtDate,
       replyMessageId: json['replyMessageId']?.toString(),
+      replyPreview: reply is Map
+          ? (reply['isRecalled'] == true
+              ? 'Tin nhắn đã được thu hồi'
+              : reply['content']?.toString())
+          : null,
+      replySenderId: reply is Map ? reply['senderId']?.toString() : null,
       reactions: parsedReactions,
       createdAt: json['createdAt'] != null
           ? (DateTime.tryParse(json['createdAt'].toString())?.toLocal() ?? DateTime.now())
@@ -300,6 +311,8 @@ class MessageModel {
       'isPinned': isPinned,
       'pinnedAt': pinnedAt?.toIso8601String(),
       'replyMessageId': replyMessageId,
+      if (replyPreview != null || replySenderId != null)
+        'replyMessage': {'content': replyPreview, 'senderId': replySenderId},
       'reactions': reactions,
       'createdAt': createdAt.toIso8601String(),
       'status': status,
@@ -346,6 +359,8 @@ class MessageModel {
       isPinned: isPinned ?? this.isPinned,
       pinnedAt: pinnedAt ?? this.pinnedAt,
       replyMessageId: replyMessageId ?? this.replyMessageId,
+      replyPreview: replyPreview,
+      replySenderId: replySenderId,
       reactions: reactions ?? this.reactions,
       createdAt: createdAt ?? this.createdAt,
       status: status ?? this.status,

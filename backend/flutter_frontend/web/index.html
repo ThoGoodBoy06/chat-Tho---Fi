@@ -838,10 +838,12 @@
       window.dismissSplashScreen();
     });
 
-    // Safety auto-dismiss for splash loading screen after Flutter starts
+    // Keep the splash visible until Flutter can paint, including on slow devices.
     setTimeout(function () {
-      window.dismissSplashScreen();
-    }, 4500);
+      const splash = document.getElementById('loading-screen');
+      const retry = document.getElementById('startup-retry');
+      if (splash && !splash.dataset.dismissed && retry) retry.hidden = false;
+    }, 12000);
 
     // iOS Standalone Link Handling: Ngăn Safari mở tab mới khi bấm link/chuyển trang
     if (("standalone" in window.navigator) && window.navigator.standalone) {
@@ -904,6 +906,7 @@
       <div class="splash-bar-wrap">
         <div class="splash-bar-inner"></div>
       </div>
+      <button id="startup-retry" type="button" hidden onclick="location.reload()">Tải lại ứng dụng</button>
     </div>
   </div>
 
@@ -2887,15 +2890,32 @@
     (function () {
       let deferredInstallPrompt = null;
 
-      // Đăng ký Service Worker để Chrome/Edge và Android kích hoạt cờ cài đặt ứng dụng (PWA)
+      // Precache after the first Flutter frame so it does not compete with startup.
       if ('serviceWorker' in navigator) {
-        window.addEventListener('load', function () {
-          navigator.serviceWorker.register('/app_service_worker.js', {updateViaCache: 'none'}).then(function (reg) {
+        const registerAppWorker = function () {
+          const workerUrl = new URL('/app_service_worker.js', location.origin);
+          const canvasKit = performance.getEntriesByType('resource').find(function (entry) {
+            const url = new URL(entry.name);
+            return url.origin === location.origin &&
+              /^\/canvaskit\/(?:(?:chromium|experimental_webparagraph)\/)?canvaskit\.wasm$/.test(url.pathname);
+          });
+          if (canvasKit) {
+            const variant = new URL(canvasKit.name).pathname.split('/')[2];
+            workerUrl.searchParams.set('canvaskit', variant === 'canvaskit.wasm' ? 'full' : variant);
+          }
+          navigator.serviceWorker.register(workerUrl, {updateViaCache: 'none'}).then(function () {
             console.log('[PWA] Service Worker đăng ký thành công cho PWA');
           }).catch(function (err) {
             console.warn('[PWA] Service Worker registration failed:', err);
           });
-        });
+        };
+        window.addEventListener('flutter-first-frame', function () {
+          if ('requestIdleCallback' in window) {
+            window.requestIdleCallback(registerAppWorker, {timeout: 2000});
+          } else {
+            setTimeout(registerAppWorker, 0);
+          }
+        }, {once: true});
       }
 
       // Lắng nghe sự kiện trước khi trình duyệt hiển thị prompt mặc định

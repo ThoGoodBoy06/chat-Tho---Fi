@@ -1,7 +1,7 @@
 'use strict';
 
 // Filled from release content, so a changed bundle always gets a fresh cache.
-const CACHE_NAME = 'chat-thofi-assets-085b702da054bd43';
+const CACHE_NAME = 'chat-thofi-assets-89c928160e60bcde';
 const APP_SHELL = [
   '/index.html',
   '/manifest.json',
@@ -16,10 +16,21 @@ const APP_SHELL = [
   '/apple-touch-icon.png'
 ];
 
+const canvasKitVariant = new URL(self.location.href).searchParams.get('canvaskit');
+const canvasKitDirectories = {
+  full: '/canvaskit/',
+  chromium: '/canvaskit/chromium/',
+  experimental_webparagraph: '/canvaskit/experimental_webparagraph/'
+};
+if (Object.prototype.hasOwnProperty.call(canvasKitDirectories, canvasKitVariant)) {
+  const directory = canvasKitDirectories[canvasKitVariant];
+  APP_SHELL.push(directory + 'canvaskit.js', directory + 'canvaskit.wasm');
+}
+
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
-    // Load the generated list of bundled fonts, engine files and local assets.
+    // Load the generated list of bundled fonts and local assets.
     // API responses and personal uploads are deliberately absent from this list.
     let urls = [...APP_SHELL];
     try {

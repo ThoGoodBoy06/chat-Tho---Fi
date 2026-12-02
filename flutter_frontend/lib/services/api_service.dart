@@ -214,10 +214,17 @@ class ApiService {
   }
 
   // Fetch Messages for a conversation
-  static Future<Map<String, dynamic>> getMessages(String conversationId, {int limit = 50}) async {
+  static Future<Map<String, dynamic>> getMessages(
+    String conversationId, {
+    int limit = 50,
+    String? before,
+  }) async {
     final headers = await _getHeaders();
+    final url = Uri.parse('$baseUrl/chat/$conversationId/messages').replace(
+      queryParameters: {'limit': '$limit', if (before != null) 'before': before},
+    );
     final response = await _client.get(
-      Uri.parse('$baseUrl/chat/$conversationId/messages?limit=$limit'),
+      url,
       headers: headers,
     ).timeout(const Duration(seconds: 15));
     if (response.statusCode == 200) {

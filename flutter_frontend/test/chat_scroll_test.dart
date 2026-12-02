@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_frontend/models/models.dart';
@@ -14,6 +15,99 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('scrolling up loads older pages without moving the visible history',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({'authToken': 'test-token'});
+    final oldPage = Completer<http.Response>();
+    final queries = <Map<String, String>>[];
+    http.Response page(int start, int end, bool hasMore) => http.Response(
+      jsonEncode({
+        'hasMore': hasMore,
+        'data': [
+          for (var i = start; i < end; i++)
+            {
+              'id': 'm$i',
+              'conversationId': 'room',
+              'senderId': 'partner',
+              'content': 'Message $i',
+              'createdAt': DateTime.utc(2026, 1, 1, 0, i).toIso8601String(),
+            },
+        ],
+      }),
+      200,
+    );
+    ApiService.setClientForTesting(MockClient((request) async {
+      if (!request.url.path.endsWith('/room/messages')) {
+        return http.Response('{"data":[]}', 200);
+      }
+      final query = request.url.queryParameters;
+      queries.add(query);
+      return switch (query['before']) {
+        'm25' => await oldPage.future,
+        'm5' => page(0, 5, false),
+        _ => page(25, 45, true),
+      };
+    }));
+    final room = ConversationModel(id: 'room', name: 'Partner');
+    final provider = ChatProvider()
+      ..currentUser = UserModel(id: 'me', username: 'me', fullName: 'Me')
+      ..conversations = [room];
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider.value(value: provider),
+        ChangeNotifierProvider(create: (_) => ThemeProvider()),
+      ],
+      child: MaterialApp(home: ChatScreen(onLogout: () {})),
+    ));
+    unawaited(provider.selectConversation(room));
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(provider.messages.length, 20);
+    expect(provider.messages.first.id, 'm25');
+    expect(queries, [{'limit': '20'}]);
+
+    final list = find.byWidgetPredicate((widget) => widget is ListView && widget.controller != null);
+    final controller = tester.widget<ListView>(list).controller!;
+    controller.jumpTo(controller.position.maxScrollExtent - 240);
+    await tester.pump();
+    final gesture = await tester.startGesture(tester.getTopLeft(list) + const Offset(190, 80));
+    for (var i = 0; i < 8 && queries.length < 2; i++) {
+      await gesture.moveBy(const Offset(0, 65));
+      await tester.pump();
+    }
+    expect(queries, [{'limit': '20'}, {'limit': '20', 'before': 'm25'}],
+        reason: 'offset ${controller.offset}, end ${controller.position.maxScrollExtent}, more ${provider.hasOlderMessages}');
+    final offset = controller.offset;
+    final anchor = find.text('Message 28');
+    expect(anchor, findsOneWidget);
+    final anchorY = tester.getTopLeft(anchor).dy;
+    oldPage.complete(page(5, 25, true));
+    await tester.pump();
+    await tester.pump();
+    expect(provider.messages.length, 40);
+    expect(controller.offset, closeTo(offset, 1));
+    expect(tester.getTopLeft(anchor).dy, closeTo(anchorY, 1));
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    controller.jumpTo(controller.position.maxScrollExtent - 260);
+    await tester.pump();
+    await tester.drag(list, const Offset(0, 200));
+    await tester.pumpAndSettle();
+    expect(queries.last, {'limit': '20', 'before': 'm5'});
+    expect(provider.messages.map((message) => message.id),
+        List.generate(45, (i) => 'm$i'));
+    expect(provider.hasOlderMessages, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+    provider.dispose();
+    await tester.pump();
+  });
+
   for (final width in [390.0, 1280.0]) {
     testWidgets('message menu opens and dismisses without moving history at width $width', (tester) async {
       tester.view.physicalSize = Size(width, 844);

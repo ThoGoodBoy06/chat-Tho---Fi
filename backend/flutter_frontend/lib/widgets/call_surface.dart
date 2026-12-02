@@ -1,16 +1,22 @@
-import 'app_avatar.dart';
+import 'dart:async';
+import 'dart:ui' show FontFeature;
+
 import 'package:flutter/material.dart';
+
+import '../utils/call_duration.dart';
+import 'app_avatar.dart';
 
 /// One responsive composition for ringing, connecting, connected and ended calls.
 /// Media and signaling stay with the call owner; rebuilding this view never ends it.
 class CallSurface extends StatelessWidget {
   const CallSurface({super.key, required this.name, this.avatar, required this.video,
-    required this.status, required this.actions, this.duration, this.notice,
+    required this.status, required this.actions, this.connectedAt, this.endedAt, this.notice,
     this.videoView, this.localVideoView, this.onRepairAudio, this.onSwitchCamera,
     this.isSwitchingCamera = false, this.connected = false,
     this.ended = false, this.incoming = false});
   final String name, status;
-  final String? avatar, notice, duration;
+  final String? avatar, notice;
+  final DateTime? connectedAt, endedAt;
   final bool video, connected, ended, incoming, isSwitchingCamera;
   final List<Widget> actions;
   final Widget? videoView, localVideoView;
@@ -62,8 +68,8 @@ class CallSurface extends StatelessWidget {
                     AnimatedSwitcher(duration: Duration(milliseconds: reduceMotion ? 0 : 160),
                       child: Text(status, key: ValueKey(status), textAlign: TextAlign.center,
                         style: const TextStyle(color: Color(0xFFB2C3D3), fontSize: 15, height: 1.5))),
-                    if (duration != null) Padding(padding: const EdgeInsets.only(top: 10),
-                      child: Text(duration!, style: const TextStyle(color: Color(0xFF88E3C3), fontSize: 18, letterSpacing: 1.5))),
+                    if (connectedAt != null) Padding(padding: const EdgeInsets.only(top: 10),
+                      child: _CallDuration(connectedAt: connectedAt!, endedAt: endedAt)),
                     if (notice != null) Padding(padding: const EdgeInsets.only(top: 20),
                       child: Text(notice!, textAlign: TextAlign.center,
                         style: const TextStyle(color: Color(0xFFFFD4AA), fontSize: 13, height: 1.5))),
@@ -159,4 +165,55 @@ class CallControl extends StatelessWidget {
       Text(label, textAlign: TextAlign.center, maxLines: 2,
         style: const TextStyle(color: Color(0xFFC4D0DC), fontSize: 11, height: 1.3)),
     ])));
+}
+
+class _CallDuration extends StatefulWidget {
+  const _CallDuration({required this.connectedAt, required this.endedAt});
+
+  final DateTime connectedAt;
+  final DateTime? endedAt;
+
+  @override
+  State<_CallDuration> createState() => _CallDurationState();
+}
+
+class _CallDurationState extends State<_CallDuration> {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncTimer();
+  }
+
+  @override
+  void didUpdateWidget(covariant _CallDuration oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.endedAt != widget.endedAt) _syncTimer();
+  }
+
+  void _syncTimer() {
+    _timer?.cancel();
+    if (widget.endedAt == null) {
+      _timer = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final elapsed = (widget.endedAt ?? DateTime.now()).difference(widget.connectedAt);
+    return Text(
+      formatCallDuration(elapsed.inSeconds),
+      style: const TextStyle(
+        color: Color(0xFF88E3C3), fontSize: 18, letterSpacing: 1.5,
+        fontFeatures: [FontFeature.tabularFigures()],
+      ),
+    );
+  }
 }

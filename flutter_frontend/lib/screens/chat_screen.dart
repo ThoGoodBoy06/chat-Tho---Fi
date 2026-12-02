@@ -39,7 +39,6 @@ import '../utils/web_helpers.dart';
 import '../utils/call_media.dart';
 import '../utils/call_navigation.dart';
 import '../utils/call_session.dart';
-import '../utils/call_duration.dart';
 import '../utils/call_signal_queue.dart';
 import '../utils/web_file_picker.dart';
 import '../utils/inline_image_cache.dart';
@@ -81,11 +80,26 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
   final TextEditingController _inChatSearchController = TextEditingController();
   String? _highlightedMessageId;
   Timer? _highlightTimer;
+  int _messageJumpRevision = 0;
 
-  void _scrollToMessageById(String msgId) {
-    final provider = Provider.of<ChatProvider>(context, listen: false);
-    final idx = provider.messages.indexWhere((m) => m.id == msgId);
+  Future<void> _scrollToMessageById(String msgId) async {
+    final provider = context.read<ChatProvider>();
+    final conversationId = provider.selectedConversation?.id;
+    final revision = ++_messageJumpRevision;
+    var idx = provider.messages.indexWhere((message) => message.id == msgId);
+    bool isCurrent() => mounted && revision == _messageJumpRevision &&
+        conversationId != null && provider.selectedConversation?.id == conversationId;
+    while (isCurrent() && idx == -1 && provider.hasOlderMessages) {
+      await provider.loadOlderMessages();
+      if (!isCurrent() || provider.olderMessagesLoadFailed) return;
+      idx = provider.messages.indexWhere((message) => message.id == msgId);
+    }
+    if (!isCurrent()) return;
+    await WidgetsBinding.instance.endOfFrame;
+    if (!isCurrent()) return;
     if (idx != -1 && _scrollController.hasClients) {
+      idx = provider.messages.indexWhere((message) => message.id == msgId);
+      if (idx == -1) return;
       final total = provider.messages.length;
       final reversedIdx = total - 1 - idx;
       final denom = total > 1 ? (total - 1) : 1;
@@ -408,6 +422,33 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
       _showScrollToBottomButton = show;
       _showScrollToBottomNotifier.value = show;
     }
+  }
+
+  bool _olderLoadScheduled = false;
+
+  bool _onHistoryScroll(ScrollNotification notification) {
+    if (notification.depth != 0 || notification.metrics.extentAfter > 160) {
+      return false;
+    }
+    final towardOlder = switch (notification) {
+      ScrollUpdateNotification update => (update.scrollDelta ?? 0) > 0,
+      OverscrollNotification overscroll => overscroll.overscroll > 0,
+      _ => false,
+    };
+    if (!towardOlder || _olderLoadScheduled) return false;
+    final provider = context.read<ChatProvider>();
+    final conversationId = provider.selectedConversation?.id;
+    if (!provider.hasOlderMessages || provider.isLoadingOlderMessages ||
+        provider.olderMessagesLoadFailed) return false;
+    _olderLoadScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _olderLoadScheduled = false;
+      if (mounted && provider.selectedConversation?.id == conversationId) {
+        unawaited(provider.loadOlderMessages());
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+    return false;
   }
 
   String _lastTypingText = '';
@@ -740,10 +781,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
     }
   }
 
-  int _lastMessageCount = 0;
-  int _lastSentMessageIndex = -1;
+  String? _lastNewestMessageId;
   List<MessageModel>? _indexedMessages;
-  Map<String, MessageModel>? _messagesById;
+  String? _indexedUserId;
+  String? _lastSentMessageId;
+  String? _lastReadSentMessageId;
+  Map<String, int> _messageIndices = const {};
   String? _lastTypingUser;
   bool _bottomScrollScheduled = false;
   bool _pendingInitialBottomScroll = false;
@@ -2710,7 +2753,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
 
     if (_lastOpenedConversationId != conv.id) {
       _lastOpenedConversationId = conv.id;
-      _lastMessageCount = 0;
+      _lastNewestMessageId = null;
+      _messageJumpRevision++;
       _lastTypingUser = null;
       _expandedTimestampMessageIds.clear();
       _showEmojiPicker = false;
@@ -2941,13 +2985,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                       });
                     }
                   },
-                  child: Selector<ChatProvider, List<Object?>>(
-                // Copy the mutable list so in-place receipt updates are detected.
-                selector: (_, p) => [
-                  List<MessageModel>.of(p.messages), p.currentUser,
-                  p.selectedConversation, p.isLoadingMessages,
-                  p.getTypingUserForSelectedConversation(),
-                ],
+                  child: Selector<ChatProvider, (
+                    List<MessageModel>, UserModel?, ConversationModel?,
+                    bool, String?, bool, bool, bool
+                  )>(
+                selector: (_, p) => (
+                  p.messages, p.currentUser, p.selectedConversation,
+                  p.isLoadingMessages, p.getTypingUserForSelectedConversation(),
+                  p.hasOlderMessages, p.isLoadingOlderMessages, p.olderMessagesLoadFailed,
+                ),
                 builder: (context, _, __) {
                   final chatProv = context.read<ChatProvider>();
                   if (chatProv.isLoadingMessages && chatProv.messages.isEmpty) {
@@ -2955,23 +3001,27 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                   }
                   final allMessages = chatProv.messages;
                   final messageCount = allMessages.length;
-                  final messagesChanged = !identical(_indexedMessages, allMessages) || _lastMessageCount != messageCount;
-                  if (messagesChanged) {
-                    final previousMessageCount = _lastMessageCount;
+                  final userId = chatProv.currentUser?.id;
+                  if (!identical(_indexedMessages, allMessages) || _indexedUserId != userId) {
                     _indexedMessages = allMessages;
-                    _lastMessageCount = messageCount;
-                    _messagesById = null;
-                    _lastSentMessageIndex = -1;
-                    for (int i = messageCount - 1; i >= 0; i--) {
-                      if (allMessages[i].senderId == chatProv.currentUser?.id) {
-                        _lastSentMessageIndex = i;
-                        break;
+                    _indexedUserId = userId;
+                    _lastSentMessageId = null;
+                    _lastReadSentMessageId = null;
+                    _messageIndices = <String, int>{};
+                    for (var i = 0; i < messageCount; i++) {
+                      final message = allMessages[i];
+                      _messageIndices[message.id] = i;
+                      if (message.senderId == userId) {
+                        _lastSentMessageId = message.id;
+                        if (message.isRead) _lastReadSentMessageId = message.id;
                       }
                     }
-                    if (previousMessageCount != messageCount && messageCount > 0) {
-                      _scrollToBottomIfNearBottom();
-                    }
                   }
+                  final newestMessageId = allMessages.isEmpty ? null : allMessages.last.id;
+                  if (newestMessageId != null && _lastNewestMessageId != newestMessageId) {
+                    _scrollToBottomIfNearBottom();
+                  }
+                  _lastNewestMessageId = newestMessageId;
                   final typingUser = chatProv.getTypingUserForSelectedConversation();
                   final hasTyping = typingUser != null && typingUser.isNotEmpty;
                   if (_lastTypingUser != typingUser) {
@@ -2979,28 +3029,31 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                     if (hasTyping) _scrollToBottomIfNearBottom();
                   }
 
-                  final lastSentMessageId = _lastSentMessageIndex >= 0 &&
-                          _lastSentMessageIndex < messageCount
-                      ? allMessages[_lastSentMessageIndex].id
-                      : null;
-                  String? lastReadSentMessageId;
-                  for (var i = messageCount - 1; i >= 0; i--) {
-                    if (allMessages[i].senderId == chatProv.currentUser?.id && allMessages[i].isRead) {
-                      lastReadSentMessageId = allMessages[i].id;
-                      break;
-                    }
-                  }
-
-                      final maxBubbleWidth = MediaQuery.of(context).size.width * 0.72;
-                      final rowIndices = <Key, int>{
-                        if (hasTyping) const ValueKey('chat_typing_indicator'): 0,
-                        for (var i = 0; i < messageCount; i++)
-                          ValueKey('message_${allMessages[i].id}'):
-                            messageCount - 1 - i + (hasTyping ? 1 : 0),
-                      };
+                  final lastSentMessageId = _lastSentMessageId;
+                  final lastReadSentMessageId = _lastReadSentMessageId;
+                  final messageIndices = _messageIndices;
+                  final typingRowCount = hasTyping ? 1 : 0;
+                  final historyRowIndex = messageCount + typingRowCount;
+                  final showHistoryRow = chatProv.hasOlderMessages ||
+                      chatProv.isLoadingOlderMessages;
+                  final maxBubbleWidth = MediaQuery.sizeOf(context).width * 0.72;
                       return RepaintBoundary(
-                        child: ListView.builder(
-                          findChildIndexCallback: (key) => rowIndices[key],
+                        child: NotificationListener<ScrollNotification>(
+                          onNotification: _onHistoryScroll,
+                          child: ListView.builder(
+                          findChildIndexCallback: (key) {
+                            if (key == const ValueKey('chat_typing_indicator')) {
+                              return hasTyping ? 0 : null;
+                            }
+                            if (key == const ValueKey('older_messages')) {
+                              return showHistoryRow ? historyRowIndex : null;
+                            }
+                            if (key is! ValueKey<String> || !key.value.startsWith('message_')) {
+                              return null;
+                            }
+                            final position = messageIndices[key.value.substring('message_'.length)];
+                            return position == null ? null : messageCount - 1 - position + typingRowCount;
+                          },
                           controller: _scrollController,
                           reverse: true,
                           physics: _getAdaptiveScrollPhysics(context),
@@ -3009,8 +3062,30 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                         addAutomaticKeepAlives: false,
                         addRepaintBoundaries: true,
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        itemCount: messageCount + (hasTyping ? 1 : 0),
+                        itemCount: historyRowIndex + (showHistoryRow ? 1 : 0),
                         itemBuilder: (context, index) {
+                          if (index == historyRowIndex) {
+                            return SizedBox(
+                              key: const ValueKey('older_messages'),
+                              height: 48,
+                              child: Center(
+                                child: chatProv.isLoadingOlderMessages
+                                    ? const SizedBox.square(
+                                        dimension: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          semanticsLabel: 'Đang tải tin nhắn cũ',
+                                        ),
+                                      )
+                                    : TextButton(
+                                        onPressed: chatProv.loadOlderMessages,
+                                        child: Text(chatProv.olderMessagesLoadFailed
+                                            ? 'Thử tải lại tin nhắn cũ'
+                                            : 'Tải tin nhắn cũ'),
+                                      ),
+                              ),
+                            );
+                          }
                           if (hasTyping && index == 0) {
                             return RepaintBoundary(
                               key: const ValueKey('chat_typing_indicator'),
@@ -3315,12 +3390,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                                                               if (msg.replyMessageId != null && msg.replyMessageId!.isNotEmpty) ...[
                                                                 Builder(
                                                                   builder: (context) {
-                                                                    final messagesById = _messagesById ??= {
-                                                                      for (final message in provider.messages) message.id: message,
-                                                                    };
-                                                                    final originMsg = messagesById[msg.replyMessageId];
-                                                                    final originContent = originMsg?.content ?? 'Tin nhắn';
-                                                                    final originSender = (originMsg != null && originMsg.senderId == provider.currentUser?.id)
+                                                                    final originIndex = messageIndices[msg.replyMessageId];
+                                                                    final originMsg = originIndex == null ? null : allMessages[originIndex];
+                                                                    final originContent = originMsg?.isRecalled == true
+                                                                        ? 'Tin nhắn đã được thu hồi'
+                                                                        : originMsg?.content ?? msg.replyPreview ?? 'Tin nhắn';
+                                                                    final originSenderId = originMsg?.senderId ?? msg.replySenderId;
+                                                                    final originSender = (originSenderId != null && originSenderId == provider.currentUser?.id)
                                                                         ? 'Bạn'
                                                                         : (conv.name.isNotEmpty ? conv.name : 'Người dùng');
                                                                     return InkWell(
@@ -3433,6 +3509,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                       ),
                       );
                     },
+                        ),
                         ),
                       );
                     },
@@ -4672,8 +4749,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
             } catch (_) {}
           } else {
             if (provider.selectedConversation?.id == conv.id) {
-              provider.messages.removeWhere((m) => m.id == optId);
-              provider.notifyListeners();
+              provider.deleteMessage(optId);
             }
             if (mounted) {
               ScaffoldMessenger.of(context).showSnackBar(
@@ -4687,8 +4763,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
         } catch (err) {
           if (!mounted || provider.currentUser?.id != senderId) return;
           if (provider.selectedConversation?.id == conv.id) {
-            provider.messages.removeWhere((m) => m.id == optId);
-            provider.notifyListeners();
+            provider.deleteMessage(optId);
           }
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -4749,17 +4824,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
           if (res['success'] == true && res['data'] != null) {
             try {
               final realMsg = MessageModel.fromJson(res['data']);
-              final idx = provider.messages.indexWhere((m) => m.id == optId || m.clientTempId == optId);
-              if (idx != -1) {
-                provider.messages[idx] = realMsg;
-              } else if (!provider.messages.any((m) => m.id == realMsg.id)) {
-                provider.messages.add(realMsg);
-              }
-              provider.notifyListeners();
+              provider.addRealtimeMessage(realMsg);
             } catch (_) {}
           } else {
-            provider.messages.removeWhere((m) => m.id == optId);
-            provider.notifyListeners();
+            provider.deleteMessage(optId);
             if (mounted) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
@@ -4770,8 +4838,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
             }
           }
         } catch (err) {
-          provider.messages.removeWhere((m) => m.id == optId);
-          provider.notifyListeners();
+          provider.deleteMessage(optId);
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(content: Text('Lỗi gửi ảnh: $err'), backgroundColor: const Color(0xFFEF4444)),
@@ -6522,15 +6589,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
     bool isSpeakerOn = true;
     bool isCameraOff = false;
     String callStatus = isCaller ? 'Đang gọi...' : 'Đang kết nối...';
-    int callDurationSeconds = 0;
     DateTime? connectedAt;
+    DateTime? endedAt;
     String? callNotice;
     bool relayConfigured = false;
     bool repairingAudio = false;
     Timer? connectionDeadline;
     StreamSubscription? resumeSub;
     StreamSubscription? localMuteSub;
-    Timer? callDurationTimer;
     final videoViewId = DateTime.now().microsecondsSinceEpoch;
     final remoteViewType = 'call-remote-$videoViewId';
     final localViewType = 'call-local-$videoViewId';
@@ -6597,13 +6663,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
 
     void cleanupCall() {
       if (callClosed) return;
-      if (connectedAt != null) callDurationSeconds = DateTime.now().difference(connectedAt!).inSeconds;
+      endedAt = DateTime.now();
       callClosed = true;
       connectionDeadline?.cancel();
       resumeSub?.cancel();
       localMuteSub?.cancel();
-      callDurationTimer?.cancel();
-      callDurationTimer = null;
       signalQueue.close();
       SocketService.clearCallSignals();
       try {
@@ -6682,15 +6746,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                 SoundService.stopAllCallSounds();
                 callStatus = 'Đang đàm thoại';
                 connectedAt ??= DateTime.now();
-                callDurationTimer ??= Timer.periodic(const Duration(seconds: 1), (tm) {
-                  if (callClosed || !dialogContext.mounted) {
-                    tm.cancel();
-                    return;
-                  }
-                  setDialogState(() {
-                    callDurationSeconds = DateTime.now().difference(connectedAt!).inSeconds;
-                  });
-                });
               });
             }
 
@@ -7224,7 +7279,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
               child: CallSurface(name: partnerName, avatar: partnerAvatar, video: videoMode,
                 status: callStatus, connected: callStatus == 'Đang đàm thoại', ended: callClosed,
                 notice: callNotice,
-                duration: connectedAt != null ? formatCallDuration(callDurationSeconds) : null,
+                connectedAt: connectedAt, endedAt: endedAt,
                 videoView: videoMode && kIsWeb && incomingStream?.getVideoTracks().isNotEmpty == true ? IgnorePointer(child: HtmlElementView(viewType:remoteViewType)) : null,
                 localVideoView: videoMode && kIsWeb && !isCameraOff ? IgnorePointer(child:HtmlElementView(viewType:localViewType)) : null,
                 onRepairAudio: !callClosed && pc != null && callNotice != null ? repairAudio : null,

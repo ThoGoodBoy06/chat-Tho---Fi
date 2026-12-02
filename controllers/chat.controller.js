@@ -270,9 +270,12 @@ exports.getConversations = async(req, res) => {
 exports.getMessages = async(req, res) => {
     try {
         const { conversationId } = req.params;
-        const limit = Math.min(parseInt(req.query.limit) || 50, 100); // Giới hạn tối đa 100
+        const limit = Math.max(1, Math.min(parseInt(req.query.limit, 10) || 50, 100));
         const before = req.query.before; // ID tin nhắn cursor (optional)
         const userId = req.user.id;
+        if (before !== undefined && (typeof before !== "string" || !before.trim())) {
+            return res.status(400).json({ success: false, message: "Mốc tin nhắn không hợp lệ" });
+        }
 
         // ⚡ PHẢN HỒI SIÊU TỐC TỪ CACHE (0ms) khi tải trang đầu tiên (không có cursor before)
         const cacheKey = `${conversationId}:${userId}:${limit}`;
@@ -283,14 +286,14 @@ exports.getMessages = async(req, res) => {
             }
         }
 
-        let beforeDate = null;
+        let cursorMessage;
         if (before) {
-            const cursorMessage = await prisma.messages.findUnique({
-                where: { id: before },
-                select: { createdAt: true },
+            cursorMessage = await prisma.messages.findFirst({
+                where: { id: before, conversationId },
+                select: { id: true },
             });
-            if (cursorMessage && cursorMessage.createdAt) {
-                beforeDate = cursorMessage.createdAt;
+            if (!cursorMessage) {
+                return res.status(404).json({ success: false, message: "Không tìm thấy mốc tin nhắn" });
             }
         }
 
@@ -300,7 +303,7 @@ exports.getMessages = async(req, res) => {
                 where: { id: conversationId },
                 select: { theme: true },
             }),
-            beforeDate
+            cursorMessage
                 ? prisma.$queryRawUnsafe(
                     `SELECT m.id, m."conversationId", m."senderId",
                             CASE WHEN LEFT(m.content, 10) = 'data:image' THEN 'image'
@@ -323,13 +326,18 @@ exports.getMessages = async(req, res) => {
                             m."pinnedAt", m.reactions, m."createdAt", m."updatedAt",
                             u."fullName" AS "senderFullName"
                      FROM "Messages" m
+                     JOIN "Messages" anchor ON anchor.id = $3 AND anchor."conversationId" = $1
                      LEFT JOIN "Users" u ON u.id = m."senderId"
-                     WHERE m."conversationId" = $1 AND NOT ($2 = ANY(m."deletedBy")) AND m."createdAt" < $3
-                     ORDER BY m."createdAt" DESC
+                     WHERE m."conversationId" = $1 AND NOT ($2 = ANY(m."deletedBy"))
+                       AND CASE WHEN anchor."createdAt" IS NULL
+                             THEN m."createdAt" IS NOT NULL OR m.id < anchor.id
+                             ELSE (m."createdAt", m.id) < (anchor."createdAt", anchor.id)
+                           END
+                     ORDER BY m."createdAt" DESC, m.id DESC
                      LIMIT $4`,
                     conversationId,
                     userId,
-                    beforeDate,
+                    before,
                     limit + 1
                 )
                 : prisma.$queryRawUnsafe(
@@ -356,7 +364,7 @@ exports.getMessages = async(req, res) => {
                      FROM "Messages" m
                      LEFT JOIN "Users" u ON u.id = m."senderId"
                      WHERE m."conversationId" = $1 AND NOT ($2 = ANY(m."deletedBy"))
-                     ORDER BY m."createdAt" DESC
+                     ORDER BY m."createdAt" DESC, m.id DESC
                      LIMIT $3`,
                     conversationId,
                     userId,
@@ -376,6 +384,9 @@ exports.getMessages = async(req, res) => {
             }).catch(() => null)
         ]);
 
+        if (!membersWithNicknames.some((member) => member.userId === userId)) {
+            return res.status(404).json({ success: false, message: "Không tìm thấy cuộc trò chuyện" });
+        }
         const messages = Array.from(rawMessages || []);
         const otherMember = membersWithNicknames.find((m) => m.userId !== userId);
         const theme = conversation ? conversation.theme : "default";
@@ -403,8 +414,11 @@ exports.getMessages = async(req, res) => {
                             u."fullName" AS "senderFullName"
                      FROM "Messages" p
                      LEFT JOIN "Users" u ON u.id = p."senderId"
-                     WHERE p.id = ANY($1::text[])`,
-                    replyIds
+                     WHERE p.id = ANY($1::text[]) AND p."conversationId" = $2
+                       AND NOT ($3 = ANY(p."deletedBy"))`,
+                    replyIds,
+                    conversationId,
+                    userId
                 );
                 parents.forEach(p => {
                     parentMap[p.id] = {

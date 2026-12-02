@@ -117,6 +117,82 @@ void main() {
     expect(provider.messages.last.isRead, false);
   });
 
+  test('message snapshots stay stable until the displayed history changes', () {
+    provider.selectedConversation = _conversation('a');
+    final original = MessageModel.fromJson({
+      ..._message('optimistic-1', 'a'),
+      'senderId': 'alice',
+      'clientTempId': 'optimistic-1',
+    });
+    provider.messages = [original];
+    final pending = provider.messages;
+    provider.setReplyingToMessage(original);
+    expect(provider.messages, same(pending));
+
+    provider.addRealtimeMessage(original.copyWith(id: 'saved'));
+    final confirmed = provider.messages;
+    expect(confirmed.single.id, 'saved');
+    expect(pending.single, same(original));
+
+    provider.applyReadReceipt({
+      'conversationId': 'a',
+      'readBy': 'partner',
+      'lastReadMessageId': 'saved',
+    });
+    expect(provider.messages.single.isRead, isTrue);
+    expect(confirmed.single.isRead, isFalse);
+    expect(() => confirmed.clear(), throwsUnsupportedError);
+  });
+
+  test('older pages share an in-flight request, retry and ignore a previous conversation', () async {
+    final olderCursors = <String>[];
+    var olderRequests = 0;
+    final latePage = Completer<http.Response>();
+    ApiService.setClientForTesting(MockClient((request) async {
+      if (request.url.path.endsWith('/a/messages')) {
+        final cursor = request.url.queryParameters['before'];
+        if (cursor != null) {
+          olderCursors.add(cursor);
+          olderRequests++;
+          return olderRequests == 1
+              ? http.Response('{}', 503)
+              : await latePage.future;
+        }
+        return http.Response(jsonEncode({
+          'data': [_message('a-current', 'a', second: 1)],
+          'hasMore': true,
+        }), 200);
+      }
+      if (request.url.path.endsWith('/b/messages')) {
+        return http.Response(jsonEncode({
+          'data': [_message('b-current', 'b')],
+          'hasMore': false,
+        }), 200);
+      }
+      return http.Response('{"data":[]}', 200);
+    }));
+
+    await provider.selectConversation(_conversation('a'));
+    final first = provider.loadOlderMessages();
+    expect(provider.loadOlderMessages(), same(first));
+    await first;
+    expect(provider.olderMessagesLoadFailed, isTrue);
+    expect(provider.hasOlderMessages, isTrue);
+
+    final retry = provider.loadOlderMessages();
+    await provider.selectConversation(_conversation('b'));
+    latePage.complete(http.Response(jsonEncode({
+      'data': [_message('a-old', 'a')],
+      'hasMore': false,
+    }), 200));
+    await retry;
+    expect(olderCursors, ['a-current', 'a-current']);
+    expect(_messageIds(provider), ['b-current']);
+    expect(provider.hasOlderMessages, isFalse);
+    expect(provider.isLoadingOlderMessages, isFalse);
+    expect(provider.olderMessagesLoadFailed, isFalse);
+  });
+
   test('identical rapid messages reconcile by client ID and late relays cannot replace saved messages', () {
     provider.selectedConversation = _conversation('a');
     MessageModel message(String id, String temp) => MessageModel(

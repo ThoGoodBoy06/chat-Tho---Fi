@@ -12,11 +12,138 @@ class ChatProvider extends ChangeNotifier {
   UserModel? currentUser;
   List<ConversationModel> conversations = [];
   ConversationModel? selectedConversation;
-  List<MessageModel> messages = [];
+  List<MessageModel> _messages = [];
+  List<MessageModel>? _messageSnapshot;
+
+  // Retain an immutable snapshot across presence, typing and other updates.
+  List<MessageModel> get messages =>
+      _messageSnapshot ??= List<MessageModel>.unmodifiable(_messages);
+
+  set messages(List<MessageModel> value) {
+    _replaceMessages(List<MessageModel>.of(value));
+  }
+
+  void _replaceMessages(List<MessageModel> value) {
+    _messages = value;
+    _messageSnapshot = null;
+  }
+
+  void _setMessageAt(int index, MessageModel message) {
+    _messages[index] = message;
+    _messageSnapshot = null;
+  }
   final Map<String, List<MessageModel>> _messagesCache = {};
   static const int _maxCachedConversations = 12;
   static const int _maxCachedMessages = 100;
   final Map<String, Future<Map<String, dynamic>>> _messageRequests = {};
+  static const int _messagePageSize = 20;
+  String? _historyCursor;
+  bool _hasMoreHistory = false;
+  bool _hasLoadedOlderPages = false;
+  Future<void>? _olderMessagesRequest;
+  Object? _olderMessagesToken;
+  List<MessageModel> _cachedOlderMessages = const [];
+  bool olderMessagesLoadFailed = false;
+
+  bool get hasOlderMessages =>
+      (NetworkStatus.online.value && _hasMoreHistory) ||
+      _cachedOlderMessages.isNotEmpty;
+  bool get isLoadingOlderMessages => _olderMessagesRequest != null;
+
+  void _resetMessageHistory() {
+    _historyCursor = null;
+    _hasMoreHistory = false;
+    _hasLoadedOlderPages = false;
+    _olderMessagesRequest = null;
+    _olderMessagesToken = null;
+    _cachedOlderMessages = const [];
+    olderMessagesLoadFailed = false;
+  }
+
+  List<MessageModel> _decodeMessages(Map<String, dynamic> response) {
+    final data = response['data'] as List? ?? const [];
+    return data.whereType<Map>()
+        .map((message) => MessageModel.fromJson(Map<String, dynamic>.from(message)))
+        .where((message) => message.id.isNotEmpty)
+        .toList();
+  }
+
+  int _compareMessages(MessageModel a, MessageModel b) {
+    final byTime = a.createdAt.compareTo(b.createdAt);
+    return byTime == 0 ? a.id.compareTo(b.id) : byTime;
+  }
+
+  Future<void> loadOlderMessages() {
+    final pending = _olderMessagesRequest;
+    if (pending != null) return pending;
+    final conversationId = selectedConversation?.id;
+    if (_disposed || conversationId == null || !hasOlderMessages) {
+      return Future<void>.value();
+    }
+    final cursor = NetworkStatus.online.value && _hasMoreHistory
+        ? _historyCursor
+        : null;
+    olderMessagesLoadFailed = false;
+    if (cursor == null) {
+      if (_cachedOlderMessages.isNotEmpty) {
+        final start = (_cachedOlderMessages.length - _messagePageSize)
+            .clamp(0, _cachedOlderMessages.length).toInt();
+        final page = _cachedOlderMessages.sublist(start);
+        _cachedOlderMessages = _cachedOlderMessages.sublist(0, start);
+        _prependOlderMessages(page);
+      }
+      notifyListeners();
+      return Future<void>.value();
+    }
+
+    final token = Object();
+    _olderMessagesToken = token;
+    final request = _loadOlderMessagePage(conversationId, cursor, token);
+    _olderMessagesRequest = request;
+    notifyListeners();
+    return request;
+  }
+
+  void _prependOlderMessages(List<MessageModel> page) {
+    final knownIds = _messages.map((message) => message.id).toSet();
+    final older = page.where((message) => knownIds.add(message.id))
+        .map((message) => _withReadReceipt(message)).toList();
+    if (older.isEmpty) return;
+    _replaceMessages([...older, ..._messages]);
+    _hasLoadedOlderPages = true;
+  }
+
+  Future<void> _loadOlderMessagePage(
+    String conversationId,
+    String cursor,
+    Object token,
+  ) async {
+    try {
+      final response = await ApiService.getMessages(
+        conversationId, limit: _messagePageSize, before: cursor,
+      );
+      if (_disposed || !identical(token, _olderMessagesToken)) return;
+      final page = _decodeMessages(response);
+      final nextCursor = page.isEmpty ? null : page.first.id;
+      _hasMoreHistory = response['hasMore'] == true &&
+          nextCursor != null && nextCursor != cursor;
+      _historyCursor = nextCursor;
+      _prependOlderMessages(page);
+      _cacheMessages(conversationId, _messages);
+    } catch (error) {
+      if (!_disposed && identical(token, _olderMessagesToken)) {
+        olderMessagesLoadFailed = true;
+        debugPrint('Error fetching older messages: $error');
+      }
+    } finally {
+      if (!_disposed && identical(token, _olderMessagesToken)) {
+        _olderMessagesRequest = null;
+        _olderMessagesToken = null;
+        notifyListeners();
+      }
+    }
+  }
+
   int _messageLoadRevision = 0;
   int _sessionRevision = 0;
   bool _disposed = false;
@@ -30,8 +157,9 @@ class ChatProvider extends ChangeNotifier {
         ((_readMessageIds[message.conversationId]?.contains(message.id) ?? false) ||
           (through != null && message.status != 'sending' && !message.createdAt.isAfter(through)));
     final read = message.isRead || previous?.isRead == true || confirmed;
-    return message.copyWith(isRead: read,
-        isDelivered: read || message.isDelivered || previous?.isDelivered == true);
+    final delivered = read || message.isDelivered || previous?.isDelivered == true;
+    if (read == message.isRead && delivered == message.isDelivered) return message;
+    return message.copyWith(isRead: read, isDelivered: delivered);
   }
 
   void applyReadReceipt(Map<String, dynamic> data) {
@@ -45,21 +173,27 @@ class ChatProvider extends ChangeNotifier {
     }
     final ids = _readMessageIds.putIfAbsent(conversationId, () => <String>{});
     if (lastId != null) ids.add(lastId);
-    final list = selectedConversation?.id == conversationId ? messages :
+    final list = selectedConversation?.id == conversationId ? _messages :
         (_messagesCache[conversationId] ?? <MessageModel>[]);
     final boundary = list.indexWhere((message) => message.id == lastId);
     var changed = false;
     for (var i = 0; i < list.length; i++) {
       if (i <= boundary && list[i].senderId == currentUser?.id) ids.add(list[i].id);
       final updated = _withReadReceipt(list[i]);
-      if (!_messagesEquivalent(list[i], updated)) { list[i] = updated; changed = true; }
+      if (!identical(list[i], updated)) {
+        list[i] = updated;
+        changed = true;
+      }
     }
     while (ids.length > 100) { ids.remove(ids.first); }
     while (_readMessageIds.length > 12) {
       final oldest = _readMessageIds.keys.first;
       _readMessageIds.remove(oldest); _readThrough.remove(oldest);
     }
-    if (changed) { _cacheMessages(conversationId, list); notifyListeners(); }
+    if (changed) {
+      _cacheMessageChanges(conversationId, list);
+      notifyListeners();
+    }
   }
 
   void setChatVisible(bool visible) {
@@ -119,11 +253,19 @@ class ChatProvider extends ChangeNotifier {
     times.insert(low, timestamp);
   }
 
+  void _cacheMessageChanges(String id, List<MessageModel> value) {
+    if (identical(value, _messages)) _messageSnapshot = null;
+    _cacheMessages(id, value);
+  }
+
   void _cacheMessages(String id, List<MessageModel> value) {
     _messagesCache.remove(id);
-    final trimmed = value.length > _maxCachedMessages
-        ? value.sublist(value.length - _maxCachedMessages)
-        : List<MessageModel>.from(value);
+    final history = identical(value, _messages) && _cachedOlderMessages.isNotEmpty
+        ? [..._cachedOlderMessages, ...value]
+        : value;
+    final trimmed = history.length > _maxCachedMessages
+        ? history.sublist(history.length - _maxCachedMessages)
+        : List<MessageModel>.from(history);
     _messagesCache[id] = trimmed;
     while (_messagesCache.length > _maxCachedConversations) {
       _messagesCache.remove(_messagesCache.keys.first);
@@ -232,7 +374,7 @@ class ChatProvider extends ChangeNotifier {
 
   Future<Map<String, dynamic>> _loadMessages(String id) {
     return _messageRequests.putIfAbsent(id, () {
-      final request = ApiService.getMessages(id);
+      final request = ApiService.getMessages(id, limit: _messagePageSize);
       // Remove only this request: logout may have started a new session.
       request.then((_) {
         if (identical(_messageRequests[id], request))
@@ -389,9 +531,9 @@ class ChatProvider extends ChangeNotifier {
             reactions[key.toString()] = value.toString();
           });
         }
-        final idx = messages.indexWhere((m) => m.id == msgId);
+        final idx = _messages.indexWhere((m) => m.id == msgId);
         if (idx != -1) {
-          messages[idx] = messages[idx].copyWith(reactions: reactions);
+          _setMessageAt(idx, _messages[idx].copyWith(reactions: reactions));
         }
         SocketService.playReactSound();
         notifyListeners();
@@ -401,9 +543,9 @@ class ChatProvider extends ChangeNotifier {
     _recalledSubscription = SocketService.onMessageRecalled.listen((data) {
       final msgId = data['messageId']?.toString();
       if (msgId != null && msgId.isNotEmpty) {
-        final idx = messages.indexWhere((m) => m.id == msgId);
+        final idx = _messages.indexWhere((m) => m.id == msgId);
         if (idx != -1) {
-          messages[idx] = messages[idx].copyWith(isRecalled: true);
+          _setMessageAt(idx, _messages[idx].copyWith(isRecalled: true));
         }
         final pIdx = pinnedMessages.indexWhere((m) => m.id == msgId);
         if (pIdx != -1) {
@@ -417,9 +559,9 @@ class ChatProvider extends ChangeNotifier {
       final msgId = data['messageId']?.toString();
       final newContent = data['newContent']?.toString() ?? data['content']?.toString();
       if (msgId != null && newContent != null) {
-        final idx = messages.indexWhere((m) => m.id == msgId);
+        final idx = _messages.indexWhere((m) => m.id == msgId);
         if (idx != -1) {
-          messages[idx] = messages[idx].copyWith(content: newContent, isEdited: true);
+          _setMessageAt(idx, _messages[idx].copyWith(content: newContent, isEdited: true));
         }
         final pIdx = pinnedMessages.indexWhere((m) => m.id == msgId);
         if (pIdx != -1) {
@@ -437,14 +579,14 @@ class ChatProvider extends ChangeNotifier {
             ? DateTime.tryParse(data['pinnedAt'].toString())?.toLocal()
             : DateTime.now();
 
-        final idx = messages.indexWhere((m) => m.id == msgId);
+        final idx = _messages.indexWhere((m) => m.id == msgId);
         MessageModel? pinnedModel;
         if (idx != -1) {
-          messages[idx] = messages[idx].copyWith(
+          _setMessageAt(idx, _messages[idx].copyWith(
             isPinned: true,
             pinnedAt: pinnedDate,
-          );
-          pinnedModel = messages[idx];
+          ));
+          pinnedModel = _messages[idx];
         } else if (data['message'] != null && data['message'] is Map) {
           pinnedModel = MessageModel.fromJson(data['message']);
         } else {
@@ -474,9 +616,9 @@ class ChatProvider extends ChangeNotifier {
       final convId = data['conversationId']?.toString();
       final msgId = data['messageId']?.toString();
       if (msgId != null) {
-        final idx = messages.indexWhere((m) => m.id == msgId);
+        final idx = _messages.indexWhere((m) => m.id == msgId);
         if (idx != -1) {
-          messages[idx] = messages[idx].copyWith(isPinned: false, pinnedAt: null);
+          _setMessageAt(idx, _messages[idx].copyWith(isPinned: false, pinnedAt: null));
         }
         pinnedMessages.removeWhere((m) => m.id == msgId);
         notifyListeners();
@@ -486,9 +628,9 @@ class ChatProvider extends ChangeNotifier {
     _deliveredSubscription = SocketService.onMessageDelivered.listen((data) {
       final msgId = data['messageId']?.toString();
       if (msgId != null) {
-        final idx = messages.indexWhere((m) => m.id == msgId);
-        if (idx != -1 && !messages[idx].isDelivered) {
-          messages[idx] = messages[idx].copyWith(isDelivered: true);
+        final idx = _messages.indexWhere((m) => m.id == msgId);
+        if (idx != -1 && !_messages[idx].isDelivered) {
+          _setMessageAt(idx, _messages[idx].copyWith(isDelivered: true));
           notifyListeners();
         }
       }
@@ -630,7 +772,12 @@ class ChatProvider extends ChangeNotifier {
   }
 
   void deleteMessage(String messageId) {
-    messages.removeWhere((m) => m.id == messageId);
+    final previousLength = _messages.length;
+    _messages.removeWhere((m) => m.id == messageId);
+    if (_messages.length == previousLength) return;
+    final conversationId = selectedConversation?.id;
+    if (conversationId != null) _cacheMessages(conversationId, _messages);
+    _messageSnapshot = null;
     notifyListeners();
   }
 
@@ -643,9 +790,9 @@ class ChatProvider extends ChangeNotifier {
     if (selectedConversation == null) return;
 
     // Optimistic update locally for instant feedback
-    final index = messages.indexWhere((m) => m.id == messageId);
+    final index = _messages.indexWhere((m) => m.id == messageId);
     if (index != -1 && currentUser != null) {
-      final msg = messages[index];
+      final msg = _messages[index];
       final Map<String, String> updatedReactions =
           Map<String, String>.from(msg.reactions);
       final userId = currentUser!.id;
@@ -663,7 +810,7 @@ class ChatProvider extends ChangeNotifier {
         updatedReactions[userId] = emoji;
       }
 
-      messages[index] = msg.copyWith(reactions: updatedReactions);
+      _setMessageAt(index, msg.copyWith(reactions: updatedReactions));
       notifyListeners();
     }
 
@@ -766,6 +913,8 @@ class ChatProvider extends ChangeNotifier {
         left.videoUrl != right.videoUrl ||
         left.audioUrl != right.audioUrl ||
         left.replyMessageId != right.replyMessageId ||
+        left.replyPreview != right.replyPreview ||
+        left.replySenderId != right.replySenderId ||
         left.status != right.status ||
         left.clientTempId != right.clientTempId ||
         left.createdAt != right.createdAt ||
@@ -773,6 +922,9 @@ class ChatProvider extends ChangeNotifier {
         left.isDelivered != right.isDelivered ||
         left.isRecalled != right.isRecalled ||
         left.isForwarded != right.isForwarded ||
+        left.isEdited != right.isEdited ||
+        left.isPinned != right.isPinned ||
+        left.pinnedAt != right.pinnedAt ||
         left.reactions.length != right.reactions.length) {
       return false;
     }
@@ -793,7 +945,7 @@ class ChatProvider extends ChangeNotifier {
     }
 
     if (msg.type == 'system') {
-      final isDupSystem = messages.any((m) =>
+      final isDupSystem = _messages.any((m) =>
           m.type == 'system' &&
           (m.id == msg.id ||
               (m.content == msg.content &&
@@ -804,7 +956,7 @@ class ChatProvider extends ChangeNotifier {
     if (msg.type == 'missed_call' ||
         msg.type == 'call' ||
         msg.type == 'video_call') {
-      final isDupCall = messages.any((m) =>
+      final isDupCall = _messages.any((m) =>
           (m.type == 'missed_call' ||
               m.type == 'call' ||
               m.type == 'video_call') &&
@@ -813,12 +965,12 @@ class ChatProvider extends ChangeNotifier {
       if (isDupCall) return false;
     }
 
-    final existingIdx = messages.indexWhere((m) => m.id == msg.id);
+    final existingIdx = _messages.indexWhere((m) => m.id == msg.id);
     if (existingIdx != -1) {
-      if (_messagesEquivalent(messages[existingIdx], msg)) return false;
-      messages[existingIdx] = _withReadReceipt(msg, previous: messages[existingIdx]);
+      if (_messagesEquivalent(_messages[existingIdx], msg)) return false;
+      _setMessageAt(existingIdx, _withReadReceipt(msg, previous: _messages[existingIdx]));
     } else {
-      final tempIdx = messages.indexWhere((m) =>
+      final tempIdx = _messages.indexWhere((m) =>
           ((msg.clientTempId != null &&
                   msg.clientTempId!.isNotEmpty &&
                   (m.id == msg.clientTempId ||
@@ -829,26 +981,26 @@ class ChatProvider extends ChangeNotifier {
                   (m.content == msg.content ||
                       (m.type == msg.type && m.type != 'text')))));
       if (tempIdx != -1) {
-        final previous = messages[tempIdx];
+        final previous = _messages[tempIdx];
         final incomingTemporary = msg.id.startsWith('optimistic-') || msg.id.startsWith('rt-');
         final previousTemporary = previous.id.startsWith('optimistic-') || previous.id.startsWith('rt-');
         if (incomingTemporary && !previousTemporary) return false;
-        messages[tempIdx] = _withReadReceipt(msg, previous: messages[tempIdx]);
+        _setMessageAt(tempIdx, _withReadReceipt(msg, previous: _messages[tempIdx]));
       } else {
-        messages.add(msg);
+        _messages.add(msg);
       }
     }
 
     // Dọn dẹp sạch sẽ bất kỳ tin nhắn tạm/optimistic nào trùng khớp với tin nhắn thực vừa nhận
     if (!msg.id.startsWith('optimistic-') && !msg.id.startsWith('rt-')) {
-      messages.removeWhere((m) =>
+      _messages.removeWhere((m) =>
           m.id != msg.id &&
           (m.id.startsWith('optimistic-') || m.id.startsWith('rt-')) &&
           ((msg.clientTempId != null && msg.clientTempId!.isNotEmpty && (m.id == msg.clientTempId || m.clientTempId == msg.clientTempId)) ||
            (m.senderId == msg.senderId && (m.content == msg.content || (m.type == msg.type && m.type != 'text')))));
     }
 
-    _cacheMessages(selectedConversation!.id, messages);
+    _cacheMessageChanges(selectedConversation!.id, _messages);
     if (notify) {
       notifyListeners();
       onNewMessageReceived?.call();
@@ -873,6 +1025,7 @@ class ChatProvider extends ChangeNotifier {
   void clearCurrentUser() {
     _sessionRevision++;
     _messageLoadRevision++;
+    _resetMessageHistory();
     _messageRequests.clear();
     _readMessageIds.clear();
     _readThrough.clear();
@@ -891,7 +1044,7 @@ class ChatProvider extends ChangeNotifier {
     _lastFetchTime = null;
     currentUser = null;
     selectedConversation = null;
-    messages = [];
+    _replaceMessages([]);
     conversations = [];
     notifyListeners();
   }
@@ -1149,21 +1302,12 @@ class ChatProvider extends ChangeNotifier {
       try {
         final res = await _loadMessages(conv.id);
         if (_disposed || session != _sessionRevision) return;
-        final rawData = res['data'] as List? ?? [];
-        final fetched = rawData
-            .map((m) {
-              if (m is Map<String, dynamic>) return MessageModel.fromJson(m);
-              if (m is Map) return MessageModel.fromJson(Map<String, dynamic>.from(m));
-              return null;
-            })
-            .whereType<MessageModel>()
-            .toList()
-          ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+        final fetched = _decodeMessages(res)..sort(_compareMessages);
         if (fetched.isNotEmpty) {
           _cacheMessages(conv.id, fetched);
           _warmMessageImages(fetched, maxImages: selectedConversation?.id == conv.id ? 6 : 1);
-          if (selectedConversation?.id == conv.id && messages.isEmpty) {
-            messages = List.from(fetched);
+          if (selectedConversation?.id == conv.id && _messages.isEmpty) {
+            _replaceMessages(List.from(fetched));
             isLoadingMessages = false;
             notifyListeners();
             onConversationSelected?.call();
@@ -1221,26 +1365,30 @@ class ChatProvider extends ChangeNotifier {
 
   void clearSelectedConversation() {
     if (selectedConversation != null)
-      _cacheMessages(selectedConversation!.id, messages);
+      _cacheMessages(selectedConversation!.id, _messages);
     _messageLoadRevision++;
+    _resetMessageHistory();
     isLoadingMessages = false;
     isPartnerTyping = false;
     replyingToMessage = null;
     selectedConversation = null;
     selectedConversationId = null;
-    messages = [];
+    _replaceMessages([]);
     notifyListeners();
   }
 
   Future<void> selectConversation(ConversationModel conv) async {
     final previousId = selectedConversation?.id;
     final isSameConversation = previousId == conv.id;
-    if (!isSameConversation && selectedConversation != null) {
-      _cacheMessages(selectedConversation!.id, messages);
+    if (!isSameConversation) {
+      if (selectedConversation != null) {
+        _cacheMessages(selectedConversation!.id, _messages);
+      }
+      _resetMessageHistory();
     }
     final revision = ++_messageLoadRevision;
     final session = _sessionRevision;
-        selectedConversation = conv;
+    selectedConversation = conv;
     pinnedMessages = [];
     fetchPinnedMessages(conv.id);
     loadStarredMessages(conv.id);
@@ -1291,12 +1439,15 @@ class ChatProvider extends ChangeNotifier {
     final previousLoading = isLoadingMessages;
     if (!isSameConversation) {
       if (hasCachedMessages) {
-        messages = List.from(cachedMessages!);
+        final start = (cachedMessages!.length - _messagePageSize)
+            .clamp(0, cachedMessages.length).toInt();
+        _cachedOlderMessages = cachedMessages.sublist(0, start);
+        _replaceMessages(cachedMessages.sublist(start));
         isLoadingMessages = false;
       } else if (conv.lastMessage != null &&
           conv.lastMessage!.trim().isNotEmpty) {
         // Hiển thị ngay tin nhắn mới nhất dạng Preview để giao diện mở tức thì, không bị đừng/đơ 2-3s
-        messages = [
+        _replaceMessages([
           MessageModel(
             id: 'preview_${conv.id}',
             conversationId: conv.id,
@@ -1307,18 +1458,18 @@ class ChatProvider extends ChangeNotifier {
             isRead: true,
             isDelivered: true,
           )
-        ];
+        ]);
         isLoadingMessages = false;
       } else {
         isLoadingMessages = true;
-        messages = [];
+        _replaceMessages([]);
       }
     }
     final initialStateChanged = selectionChanged ||
         unreadChanged ||
         (!isSameConversation &&
             (previousLoading != isLoadingMessages ||
-                messages.isNotEmpty ||
+                _messages.isNotEmpty ||
                 hasCachedMessages));
     if (initialStateChanged) notifyListeners();
 
@@ -1332,9 +1483,10 @@ class ChatProvider extends ChangeNotifier {
     SocketService.joinRoom(conv.id);
 
     final messagesAtStart = {
-      for (final message in messages) message.id: message
+      for (final message in _messages) message.id: message
     };
     var messagesUpdated = false;
+    var historyUpdated = false;
     final themeRevision = _themeRevision;
     try {
       final res = await _loadMessages(conv.id);
@@ -1347,22 +1499,24 @@ class ChatProvider extends ChangeNotifier {
         _updateConversationThemeLocally(conv.id, serverTheme);
         unawaited(_persistConversationThemes());
       }
-      final rawData = res['data'] as List? ?? [];
-      final fetched = rawData
-          .map((m) {
-            if (m is Map<String, dynamic>) return MessageModel.fromJson(m);
-            if (m is Map)
-              return MessageModel.fromJson(Map<String, dynamic>.from(m));
-            return null;
-          })
-          .whereType<MessageModel>()
-          .toList();
+      final fetched = _decodeMessages(res);
+      final hadOlderMessages = hasOlderMessages;
+      final wasPaging = isLoadingOlderMessages || olderMessagesLoadFailed;
+      final retainLoadedHistory = _hasLoadedOlderPages && res['hasMore'] == true &&
+          fetched.any((message) => messagesAtStart.containsKey(message.id));
+      if (!retainLoadedHistory) {
+        _resetMessageHistory();
+        _historyCursor = fetched.isEmpty ? null : fetched.first.id;
+        _hasMoreHistory = res['hasMore'] == true && _historyCursor != null;
+      }
+      historyUpdated = hasOlderMessages != hadOlderMessages ||
+          (wasPaging && !retainLoadedHistory);
 
       final List<MessageModel> cleanFetched = [];
       final systemTimesByContent = <String, List<DateTime>>{};
       final callTimes = <DateTime>[];
       final currentById = <String, MessageModel>{};
-      for (final old in messages) {
+      for (final old in _messages) {
         currentById.putIfAbsent(old.id, () => old);
       }
       for (final m in fetched) {
@@ -1389,7 +1543,11 @@ class ChatProvider extends ChangeNotifier {
         _insertTimestamp(times, item.createdAt);
       }
       final merged = {for (final message in cleanFetched) message.id: message};
-      for (final message in messages) {
+      for (final message in _messages) {
+        if (retainLoadedHistory && _compareMessages(message, fetched.first) < 0) {
+          merged.putIfAbsent(message.id, () => message);
+          continue;
+        }
         if (!identical(messagesAtStart[message.id], message) ||
             message.id.startsWith('optimistic-') ||
             message.id.startsWith('rt-')) {
@@ -1407,12 +1565,16 @@ class ChatProvider extends ChangeNotifier {
         }
       }
       final newMessages = merged.values.toList()
-        ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+        ..sort(_compareMessages);
       _cacheMessages(conv.id, newMessages);
-      final hasRealDifferences = newMessages.length != messagesAtStart.length ||
-          !newMessages.every((m) => identical(messagesAtStart[m.id], m) || _messagesEquivalent(messagesAtStart[m.id] ?? m, m));
-      messages = newMessages;
-      messagesUpdated = hasRealDifferences;
+      messagesUpdated = newMessages.length != _messages.length;
+      for (var i = 0; !messagesUpdated && i < newMessages.length; i++) {
+        final previous = _messages[i];
+        final next = newMessages[i];
+        messagesUpdated = !identical(previous, next) &&
+            !_messagesEquivalent(previous, next);
+      }
+      if (messagesUpdated) _replaceMessages(newMessages);
     } catch (e) {
       debugPrint('Error fetching messages: $e');
     } finally {
@@ -1422,7 +1584,7 @@ class ChatProvider extends ChangeNotifier {
           selectedConversation?.id == conv.id) {
         final wasLoading = isLoadingMessages;
         isLoadingMessages = false;
-        if (wasLoading || messagesUpdated) notifyListeners();
+        if (wasLoading || messagesUpdated || historyUpdated) notifyListeners();
         if (messagesAtStart.isEmpty) onConversationSelected?.call();
       }
     }
@@ -1483,8 +1645,8 @@ class ChatProvider extends ChangeNotifier {
       createdAt: DateTime.now(),
     );
 
-    messages.add(optMsg);
-    _cacheMessages(conversation.id, messages);
+    _messages.add(optMsg);
+    _cacheMessageChanges(conversation.id, _messages);
     _updateLastMessageInConversation(optMsg, notify: false);
     notifyListeners();
     onNewMessageReceived?.call();
@@ -1495,12 +1657,12 @@ class ChatProvider extends ChangeNotifier {
       slowNetworkTimer = Timer(const Duration(seconds: 6), () {
         if (_disposed || session != _sessionRevision) return;
         final targetMessages = selectedConversation?.id == conversation.id
-            ? messages
+            ? _messages
             : (_messagesCache[conversation.id] ?? <MessageModel>[]);
         final idx = targetMessages.indexWhere((m) => m.id == optId);
         if (idx != -1 && targetMessages[idx].status != 'error') {
           targetMessages[idx] = targetMessages[idx].copyWith(status: 'sending', isDelivered: false);
-          _cacheMessages(conversation.id, targetMessages);
+          _cacheMessageChanges(conversation.id, targetMessages);
           notifyListeners();
         }
       });
@@ -1535,7 +1697,7 @@ class ChatProvider extends ChangeNotifier {
       if (msgData is Map) {
         final decoded = MessageModel.fromJson(Map<String, dynamic>.from(msgData));
         final targetMessages = selectedConversation?.id == conversation.id
-            ? messages
+            ? _messages
             : (_messagesCache[conversation.id] ?? <MessageModel>[]);
         final idx = targetMessages.indexWhere((m) => m.id == optId || (m.clientTempId != null && m.clientTempId == optId));
         final realMsg = _withReadReceipt(decoded,
@@ -1549,17 +1711,17 @@ class ChatProvider extends ChangeNotifier {
           targetMessages.add(realMsg);
         }
         targetMessages.removeWhere((m) => m.id != realMsg.id && (m.id == optId || (m.clientTempId != null && m.clientTempId == optId)));
-        _cacheMessages(conversation.id, targetMessages);
+        _cacheMessageChanges(conversation.id, targetMessages);
         _updateLastMessageInConversation(realMsg, notify: false);
         notifyListeners();
       } else {
         final targetMessages = selectedConversation?.id == conversation.id
-            ? messages
+            ? _messages
             : (_messagesCache[conversation.id] ?? <MessageModel>[]);
         final idx = targetMessages.indexWhere((m) => m.id == optId);
         if (idx != -1) {
           targetMessages[idx] = targetMessages[idx].copyWith(status: 'sent', isDelivered: true);
-          _cacheMessages(conversation.id, targetMessages);
+          _cacheMessageChanges(conversation.id, targetMessages);
           notifyListeners();
         }
       }
@@ -1568,11 +1730,11 @@ class ChatProvider extends ChangeNotifier {
       debugPrint('Error sending message: $e');
       if (_disposed || session != _sessionRevision) return;
       final targetMessages = selectedConversation?.id == conversation.id
-          ? messages : (_messagesCache[conversation.id] ?? <MessageModel>[]);
+          ? _messages : (_messagesCache[conversation.id] ?? <MessageModel>[]);
       final index = targetMessages.indexWhere((message) => message.id == optId);
       if (index != -1) {
         targetMessages[index] = targetMessages[index].copyWith(status: 'error', isDelivered: false);
-        _cacheMessages(conversation.id, targetMessages);
+        _cacheMessageChanges(conversation.id, targetMessages);
         notifyListeners();
       }
     }
@@ -1750,9 +1912,9 @@ class ChatProvider extends ChangeNotifier {
   Future<bool> recallMessage(String messageId) async {
     final success = await ApiService.recallMessage(messageId);
     if (success) {
-      final idx = messages.indexWhere((m) => m.id == messageId);
+      final idx = _messages.indexWhere((m) => m.id == messageId);
       if (idx != -1) {
-        messages[idx] = messages[idx].copyWith(isRecalled: true);
+        _setMessageAt(idx, _messages[idx].copyWith(isRecalled: true));
       }
       final pIdx = pinnedMessages.indexWhere((m) => m.id == messageId);
       if (pIdx != -1) {
@@ -1771,9 +1933,9 @@ class ChatProvider extends ChangeNotifier {
   Future<bool> editMessage(String messageId, String newContent) async {
     final res = await ApiService.editMessage(messageId, newContent);
     if (res['success'] == true || res['data'] != null) {
-      final idx = messages.indexWhere((m) => m.id == messageId);
+      final idx = _messages.indexWhere((m) => m.id == messageId);
       if (idx != -1) {
-        messages[idx] = messages[idx].copyWith(content: newContent, isEdited: true);
+        _setMessageAt(idx, _messages[idx].copyWith(content: newContent, isEdited: true));
       }
       final pIdx = pinnedMessages.indexWhere((m) => m.id == messageId);
       if (pIdx != -1) {
@@ -1787,29 +1949,29 @@ class ChatProvider extends ChangeNotifier {
 
   bool isMessagePinned(String messageId) {
     if (pinnedMessages.any((m) => m.id == messageId)) return true;
-    final idx = messages.indexWhere((m) => m.id == messageId);
-    return idx != -1 && messages[idx].isPinned;
+    final idx = _messages.indexWhere((m) => m.id == messageId);
+    return idx != -1 && _messages[idx].isPinned;
   }
 
   Future<bool> togglePinMessage(String messageId) async {
-    final idx = messages.indexWhere((m) => m.id == messageId);
+    final idx = _messages.indexWhere((m) => m.id == messageId);
     final inPinnedIdx = pinnedMessages.indexWhere((m) => m.id == messageId);
-    final isCurrentlyPinned = inPinnedIdx != -1 || (idx != -1 && messages[idx].isPinned);
+    final isCurrentlyPinned = inPinnedIdx != -1 || (idx != -1 && _messages[idx].isPinned);
     final newPinned = !isCurrentlyPinned;
     final now = DateTime.now();
 
     // 1. Phản hồi tức thì trên giao diện 0ms (Optimistic UI)
     if (idx != -1) {
-      messages[idx] = messages[idx].copyWith(
+      _setMessageAt(idx, _messages[idx].copyWith(
         isPinned: newPinned,
         pinnedAt: newPinned ? now : null,
-      );
+      ));
     }
 
     if (newPinned) {
       pinnedMessages.removeWhere((m) => m.id == messageId);
       final msgToPin = idx != -1
-          ? messages[idx]
+          ? _messages[idx]
           : MessageModel(
               id: messageId,
               content: '',
@@ -1832,15 +1994,15 @@ class ChatProvider extends ChangeNotifier {
       if (res['success'] != true) {
         // Rollback nếu thất bại (ví dụ tối đa 3 tin ghim)
         if (idx != -1) {
-          messages[idx] = messages[idx].copyWith(
+          _setMessageAt(idx, _messages[idx].copyWith(
             isPinned: isCurrentlyPinned,
             pinnedAt: isCurrentlyPinned ? now : null,
-          );
+          ));
         }
         if (isCurrentlyPinned) {
           if (!pinnedMessages.any((m) => m.id == messageId)) {
             final restoreMsg = idx != -1
-                ? messages[idx]
+                ? _messages[idx]
                 : MessageModel(
                     id: messageId,
                     content: '',
@@ -1860,15 +2022,15 @@ class ChatProvider extends ChangeNotifier {
     } catch (e) {
       // Rollback nếu lỗi kết nối
       if (idx != -1) {
-        messages[idx] = messages[idx].copyWith(
+        _setMessageAt(idx, _messages[idx].copyWith(
           isPinned: isCurrentlyPinned,
           pinnedAt: isCurrentlyPinned ? now : null,
-        );
+        ));
       }
       if (isCurrentlyPinned) {
         if (!pinnedMessages.any((m) => m.id == messageId)) {
           final restoreMsg = idx != -1
-              ? messages[idx]
+              ? _messages[idx]
               : MessageModel(
                   id: messageId,
                   content: '',
@@ -1891,10 +2053,10 @@ class ChatProvider extends ChangeNotifier {
       final rawList = await ApiService.getPinnedMessages(conversationId);
       pinnedMessages = rawList.map((item) => MessageModel.fromJson(item)).toList();
       final pinnedIds = pinnedMessages.map((m) => m.id).toSet();
-      for (int i = 0; i < messages.length; i++) {
-        final shouldBePinned = pinnedIds.contains(messages[i].id);
-        if (messages[i].isPinned != shouldBePinned) {
-          messages[i] = messages[i].copyWith(isPinned: shouldBePinned);
+      for (int i = 0; i < _messages.length; i++) {
+        final shouldBePinned = pinnedIds.contains(_messages[i].id);
+        if (_messages[i].isPinned != shouldBePinned) {
+          _setMessageAt(i, _messages[i].copyWith(isPinned: shouldBePinned));
         }
       }
       notifyListeners();
@@ -1950,7 +2112,7 @@ class ChatProvider extends ChangeNotifier {
     final matchedIds = <String>[];
 
     // 1. Tìm kiếm trong tin nhắn cục bộ
-    for (final m in messages) {
+    for (final m in _messages) {
       if (!m.isRecalled && m.content.toLowerCase().contains(lowerQuery)) {
         matchedIds.add(m.id);
       }
@@ -2034,7 +2196,7 @@ class ChatProvider extends ChangeNotifier {
   bool isMessageStarred(String messageId) => starredMessageIds.contains(messageId);
 
   List<MessageModel> get starredMessages {
-    return messages.where((m) => starredMessageIds.contains(m.id)).toList();
+    return _messages.where((m) => starredMessageIds.contains(m.id)).toList();
   }
 
   // ═══════════════════════════════════════════════════════
@@ -2042,7 +2204,7 @@ class ChatProvider extends ChangeNotifier {
   // ═══════════════════════════════════════════════════════
 
   List<MessageModel> get sharedMediaMessages {
-    return messages.where((m) {
+    return _messages.where((m) {
       if (m.isRecalled) return false;
       final type = m.type;
       final content = m.content.toLowerCase();
@@ -2058,7 +2220,7 @@ class ChatProvider extends ChangeNotifier {
   }
 
   List<MessageModel> get sharedFileMessages {
-    return messages.where((m) {
+    return _messages.where((m) {
       if (m.isRecalled) return false;
       return m.type == 'file';
     }).toList();
