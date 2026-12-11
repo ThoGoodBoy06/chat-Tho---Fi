@@ -17,7 +17,7 @@
 
   <!-- High Priority Preloads & Early Parallel Engine Boot -->
   <link rel="preload" href="/flutter_bootstrap.js?v=__APP_BUILD_VERSION__" as="script" fetchpriority="high">
-  <link rel="preload" href="/tho_fi_logo_transparent.png" as="image" fetchpriority="high">
+  <link rel="preload" href="/tho_fi_logo_web.webp" as="image" fetchpriority="low">
   <style>body, button, input, textarea, select { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }</style>
   <script id="app-code-loader">
     // Start downloading main.dart.js and CanvasKit WASM from <head> in parallel
@@ -32,6 +32,17 @@
         preloadMain.fetchPriority = 'high';
         preloadMain.href = '/main.dart.js?v=' + version;
         document.head.appendChild(preloadMain);
+
+        // Use the same CanvasKit variant as the Flutter bootstrap.
+        const hasChromiumCanvasKit = navigator.vendor === 'Google Inc.' &&
+          typeof ImageDecoder !== 'undefined' && typeof Intl.v8BreakIterator !== 'undefined' &&
+          typeof Intl.Segmenter !== 'undefined';
+        const preloadCanvasKit = document.createElement('link');
+        preloadCanvasKit.rel = 'preload';
+        preloadCanvasKit.as = 'fetch';
+        preloadCanvasKit.crossOrigin = 'anonymous';
+        preloadCanvasKit.href = '/canvaskit/' + (hasChromiumCanvasKit ? 'chromium/' : '') + 'canvaskit.wasm';
+        document.head.appendChild(preloadCanvasKit);
       }
       async function cleanStaleCachesIfNeeded() {
         if (!('caches' in window) || navigator.onLine === false) return;
@@ -898,7 +909,7 @@
   <div id="loading-screen">
     <div class="splash-container">
       <div class="splash-logo-box">
-        <img src="/tho_fi_logo_transparent.png" alt="Chat Tho-Fi" class="splash-logo"
+        <img src="/tho_fi_logo_web.webp" alt="Chat Tho-Fi" class="splash-logo"
           onerror="this.src='/icon-192.png'">
       </div>
       <div class="splash-title">Chat Tho-Fi</div>
@@ -1654,14 +1665,14 @@
   <div id="ai-welcome-view" class="ai-welcome-container">
     <div class="ai-welcome-content">
       <div class="ai-welcome-logo-wrapper">
-        <img src="/tho_fi_logo_transparent.png" class="ai-welcome-logo" alt="Chat AI Tho-Fi" />
+        <img src="/tho_fi_logo_web.webp" class="ai-welcome-logo" alt="Chat AI Tho-Fi" />
       </div>
       <div id="ai-welcome-title" class="ai-welcome-title">Hôm nay bạn thế nào, Tho?</div>
     </div>
   </div>
 
   <div id="ai-typing-float" class="ai-typing-float">
-    <img src="/tho_fi_logo_transparent.png" class="ai-typing-avatar" />
+    <img src="/tho_fi_logo_web.webp" class="ai-typing-avatar" />
     <div class="ai-typing-bubble">
       <span class="ai-typing-dot"></span>
       <span class="ai-typing-dot"></span>

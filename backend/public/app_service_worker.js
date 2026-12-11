@@ -1,11 +1,11 @@
 'use strict';
 
 // Filled from release content, so a changed bundle always gets a fresh cache.
-const CACHE_NAME = 'chat-thofi-assets-89c928160e60bcde';
+const CACHE_NAME = 'chat-thofi-assets-a22b5dd4d0551b81';
 const APP_SHELL = [
   '/index.html',
   '/manifest.json',
-  '/tho_fi_logo_transparent.png',
+  '/tho_fi_logo_web.webp',
   '/main.dart.js',
   '/flutter_bootstrap.js',
   '/app_fonts.css',
@@ -68,7 +68,7 @@ function isAppAsset(path) {
     path === '/app_fonts.css' ||
     path === '/manifest.json' ||
     /^\/(main\.dart\.js|flutter(?:_bootstrap)?\.js|webrtc_audio_helper\.js|web_notifications\.js)$/.test(path) ||
-    /^\/(?:icon[^/]*|favicon|apple-touch-icon|tho_fi_logo(?:_transparent)?)\.(?:png|jpg|jpeg|svg|webp|ico)$/.test(path) ||
+    /^\/(?:icon[^/]*|favicon|apple-touch-icon|tho_fi_logo(?:_transparent|_web)?)\.(?:png|jpg|jpeg|svg|webp|ico)$/.test(path) ||
     /^\/(?:ringtone|tuttut|amthanhtinnhan|amthanhtat)\.mp3$/.test(path);
 }
 

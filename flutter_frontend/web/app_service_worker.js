@@ -5,7 +5,7 @@ const CACHE_NAME = 'chat-thofi-assets-__APP_BUILD_VERSION__';
 const APP_SHELL = [
   '/index.html',
   '/manifest.json',
-  '/tho_fi_logo_transparent.png',
+  '/tho_fi_logo_web.webp',
   '/main.dart.js',
   '/flutter_bootstrap.js',
   '/app_fonts.css',
@@ -68,7 +68,7 @@ function isAppAsset(path) {
     path === '/app_fonts.css' ||
     path === '/manifest.json' ||
     /^\/(main\.dart\.js|flutter(?:_bootstrap)?\.js|webrtc_audio_helper\.js|web_notifications\.js)$/.test(path) ||
-    /^\/(?:icon[^/]*|favicon|apple-touch-icon|tho_fi_logo(?:_transparent)?)\.(?:png|jpg|jpeg|svg|webp|ico)$/.test(path) ||
+    /^\/(?:icon[^/]*|favicon|apple-touch-icon|tho_fi_logo(?:_transparent|_web)?)\.(?:png|jpg|jpeg|svg|webp|ico)$/.test(path) ||
     /^\/(?:ringtone|tuttut|amthanhtinnhan|amthanhtat)\.mp3$/.test(path);
 }
 
