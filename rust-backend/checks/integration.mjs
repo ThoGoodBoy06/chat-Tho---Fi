@@ -1,3 +1,4 @@
+import {exercise} from './realtime.mjs'
 import EmbeddedPostgres from "embedded-postgres"
 import {spawn} from 'node:child_process'
 import fs from "node:fs"
@@ -6,28 +7,8 @@ import {Client} from 'pg'
 import assert from 'node:assert/strict'
 import {setTimeout as wait} from "node:timers/promises"
 const password=crypto.randomUUID(),port=56138
-const pg=new EmbeddedPostgres({databaseDir:path.resolve('test-'+crypto.randomUUID()),port,user:'postgres',password,persistent:false,authMethod:'scram-sha-256',initdbFlags:['--encoding=UTF8','--locale=C','--no-sync'],postgresFlags:['-h','127.0.0.1']})
-import http from 'node:http'
-import {WebSocketServer,WebSocket} from 'ws'
-import {once} from 'node:events'
-const mock=http.createServer((req,res)=>res.end(JSON.stringify({path:req.url,method:req.method})))
-const sockets=new WebSocketServer({server:mock})
-sockets.on('connection',ws=>ws.on('message',m=>ws.send(m)))
-mock.listen(0,'127.0.0.1')
-await once(mock,'listening')
-const fixture=fs.mkdtempSync(path.resolve('compat-'))
-// Stand in for the authenticated Node handler, using only disposable test data.
-fs.writeFileSync(path.join(fixture,'server.js'),`
-const parent=process.ppid;setInterval(()=>{try{process.kill(parent,0)}catch{process.exit(0)}},500)
-const http=require('http')
-http.createServer(async(req,res)=>{
- let body=''
- for await(const chunk of req) body+=chunk
- const r=await fetch(process.env.FLASH_WRITER,{method:'POST',headers:{'content-type':'application/json','x-writer':process.env.FLASH_KEY},body})
- res.statusCode=r.status
- res.end(await r.text())
-}).listen(Number(process.env.PORT),'127.0.0.1')
-`)
+const databaseDir=fs.mkdtempSync(path.resolve("test-"))
+const pg=new EmbeddedPostgres({databaseDir,port,user:'postgres',password,persistent:false,authMethod:'scram-sha-256',initdbFlags:['--encoding=UTF8','--locale=C','--no-sync'],postgresFlags:['-h','127.0.0.1']})
 let child,c
 try{
  await pg.initialise();await pg.start()
@@ -46,23 +27,17 @@ try{
  }
  await c.query('create table "'+table+'" ('+cols.join(',')+')')
  }
- child=spawn(process.env.FLASH_TEST_BIN || path.resolve('../target/debug/flashchat-api'+(process.platform==='win32'?'.exe':'')),[],{env:{...process.env,DATABASE_URL:url,JWT_SECRET:crypto.randomUUID(),PORT:'39721',FLASH_COMPAT:'0',LEGACY_PORT:String(mock.address().port),BIND_HOST:'127.0.0.1'},windowsHide:true,stdio:'inherit'})
+ await c.query('CREATE UNIQUE INDEX cfgkey ON "SystemConfig" (key)')
+ child=spawn(process.env.FLASH_TEST_BIN || path.resolve('../target/debug/flashchat-api'+(process.platform==='win32'?'.exe':'')),[],{env:{...process.env,DATABASE_URL:url,JWT_SECRET:crypto.randomUUID(),PORT:'39721',FIREBASE_SERVICE_ACCOUNT:'',GEMINI_API_KEY:'',OPENAI_API_KEY:'',R2_ACCOUNT_ID:'example',R2_BUCKET_NAME:'test',R2_ACCESS_KEY_ID:'fixture',R2_SECRET_ACCESS_KEY:crypto.randomUUID(),R2_PUBLIC_DOMAIN:'https://media.example.org',BIND_HOST:'127.0.0.1'},windowsHide:true,stdio:'inherit'})
  const base='http://127.0.0.1:39721/api/'
  for(let n=0;n<90;n++){try{if((await fetch(base+'health')).ok)break}catch{}await wait(500)}
- async function api(route,token,body,code=200){
- const r=await fetch(base+route,{method:body?'POST':'GET',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:body?JSON.stringify(body):undefined})
+ async function api(route,token,body,code=200,method=body?'POST':'GET'){
+ const r=await fetch(base+route,{method,headers:{'content-type':'application/json',authorization:'Bearer '+token},body:body?JSON.stringify(body):undefined})
  if(r.status!==code)throw Error(route+' expected '+code+' got '+r.status)
  console.log('PASS',route,r.status)
+ if(route.startsWith('chat/media-proxy?'))return r.text()
  return r.json()
  }
- const forwarded=await api('chat/room/messages','fake',{content:'test'})
- assert.deepEqual(forwarded,{path:'/api/chat/room/messages',method:'POST'})
- const ws=new WebSocket('ws://127.0.0.1:39721/socket.io/?transport=websocket',{handshakeTimeout:4000})
- await once(ws,'open')
- ws.send('echo')
- assert.equal(String((await once(ws,'message',{signal:AbortSignal.timeout(5000)}))[0]),'echo')
- ws.close()
- console.log('PASS WebSocket')
  let p={username:'an',fullName:'An',password:'demo-pass'}
  const a=await api('auth/register',null,p,201)
  const b=await api('auth/register',null,{...p,username:'binh'},201)
@@ -72,6 +47,28 @@ try{
  await c.query(`INSERT INTO "Conversations"(id) VALUES('room')`)
  await c.query(`INSERT INTO "ConversationMembers"(id,"conversationId","userId") VALUES('m','room',$1)`,[a.data.id])
  await c.query(`INSERT INTO "Messages"(id,"conversationId","senderId",content,"isPinned") VALUES('x','room',$1,'hello',true),('y','room',$1,'second',false)`,[a.data.id])
+ const ids=[a.data.id,b.data.id]
+ await c.query('UPDATE "Users" SET "fullName"=$1 WHERE id=$2',['Bình Đặng',ids[1]])
+ await c.query('INSERT INTO "FriendRequests"(id,"requesterId","receiverId") VALUES($3,$1,$2)',[...ids,'invite'])
+ assert.equal((await api('users/friend-requests',b.token)).data[0].requester.id,ids[0])
+ assert.equal((await api('users/search?q=dang',a.token)).data[0].relationship,'pending_sent')
+ assert.equal((await api('users/friends',a.token)).data.length,0)
+ await c.query('UPDATE "FriendRequests" SET status=$1',['ACCEPTED'])
+ assert.equal((await api('users/friends',a.token)).data[0].id,ids[1])
+ assert.equal((await api('users/'+ids[1],a.token)).name,'Bình Đặng')
+ assert.equal((await api('users/'+ids[1]+'/profile',a.token)).profileAvatarUrl,'/api/users/'+ids[1]+'/avatar')
+ await api('users/friends','bad',null,401)
+ await c.query('INSERT INTO "Notifications"(id,"userId","senderId") VALUES($3,$1,$2),($4,$1,$2)',[...ids,'n1','n2'])
+ assert.equal((await api('users/notifications',a.token)).data[0].Sender.id,ids[1])
+ await api('users/notifications/n1/read',b.token,null,404,'PATCH')
+ await api('users/notifications/n1/read',a.token,null,200,'PATCH')
+ await api('users/notifications/read-all',a.token,null,200,'PATCH')
+ assert.ok((await api('users/notifications',a.token)).data.every(n=>n.isRead))
+ assert.equal((await api('chat/group/room/members',a.token)).members[0].userId,ids[0])
+ await api('chat/group/room/members',b.token,null,403)
+ await api('users/change-password',b.token,{oldPassword:'invalid',newPassword:'test-pass2'},400)
+ await api('users/change-password',b.token,{currentPassword:p.password,newPassword:'test-pass2'},200,'PUT')
+ await api('auth/login',null,{identifier:'binh',password:'test-pass2'})
  const q=await api('chat/conversations',a.token)
  assert.equal(q.data.length,1)
  const history=await api('chat/room/messages?limit=1',a.token)
@@ -84,17 +81,5 @@ try{
  await api('chat/room/pins',b.token,null,403)
  await c.query('UPDATE "Users" SET "tokenVersion"=1')
  await api('auth/me',a.token,null,401)
- child.kill()
- await once(child,'exit')
- child=spawn(process.env.FLASH_TEST_BIN || path.resolve('../target/debug/flashchat-api'+(process.platform==='win32'?'.exe':'')),[],{cwd:fixture,env:{...process.env,DATABASE_URL:url,JWT_SECRET:crypto.randomUUID(),PORT:'39721',FLASH_COMPAT:'1',LEGACY_PORT:'39722',BIND_HOST:'127.0.0.1'},windowsHide:true,stdio:'inherit'})
- for(let n=0;n<100;n++){try{if((await fetch(base+'health')).ok)break}catch{}await wait(500)}
- const message={conversationId:'room',senderId:a.data.id,kind:'text',content:'Test',image:false,video:false,replyMessageId:'x'}
- await wait(1000)
- const saved=await api('chat/room/messages',a.token,message)
- assert.equal(saved.Users.id,a.data.id)
- assert.equal(saved.replyMessageId,'x')
- await api('chat/room/messages',b.token,{...message,senderId:b.data.id},403)
- await api('chat/room/messages',a.token,{...message,replyMessageId:'missing'},403)
- assert.equal((await c.query('SELECT count(*) FROM "Messages"')).rows[0].count,'3')
-
-}finally{for(const client of sockets.clients)client.terminate();mock.close();child?.kill();await c?.end();await pg.stop();fs.unlinkSync(path.join(fixture,"server.js"));fs.rmdirSync(fixture)}
+ await exercise(api,c)
+}finally{child?.kill();await c?.end();await pg.stop().catch(async e=>{if(e.code!=="EBUSY"||e.path!==databaseDir)throw e;for(let n=0;;n++){try{fs.rmdirSync(databaseDir);break}catch(err){if(err.code!=="EBUSY"||n>40)throw err;await wait(100)}}});}

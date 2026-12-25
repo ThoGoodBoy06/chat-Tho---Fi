@@ -3,7 +3,7 @@ name="flashchat-api"
 version="0.1.0"
 edition="2021"
 [dependencies]
-axum="0.8"
+axum={ version = "0.8", features = ["multipart"] }
 tokio={version="1",features=["full"]}
 serde_json="1"
 serde={version="1",features=["derive"]}
@@ -11,7 +11,16 @@ sqlx={version="0.8",default-features=false,features=["runtime-tokio","tls-rustls
 bcrypt="0.17"
 jsonwebtoken="9"
 uuid={version="1",features=["v4"]}
-hyper={version="1",features=["http1","client","server"]}
-hyper-util={version="0.1",features=["tokio","client-legacy","http1"]}
-tower-http={version="0.6",features=["cors","compression-gzip","compression-br"]}
+tower-http={version="0.6",features=["fs","cors","compression-gzip","compression-br"]}
 chrono="0.4"
+
+unicode-normalization="0.1"
+socketioxide = { version = "0.19.2", features = ["state","extensions"] }
+base64="0.22"
+ring="0.17"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+rusty-s3 = { version = "0.8", default-features = false }
+futures-util = "0.3"
+scraper = "0.24"
+roxmltree = "0.21"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }

@@ -1,6 +1,21 @@
 mod account;
+mod actions;
+mod admin;
+mod admin_views;
+mod ai;
+mod calls;
+mod friends;
 mod gateway;
+mod groups;
 mod inbox;
+mod media;
+mod news;
+mod people;
+mod profile;
+mod push;
+mod realtime;
+mod rooms;
+mod sessions;
 mod write;
 use axum::{
     extract::{Path, Query, State},
@@ -14,10 +29,14 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use std::{env, sync::Arc, time::Duration};
 
 struct App {
+    push: push::Sender,
+    news: news::Cache,
+    started: std::time::Instant,
+    http: reqwest::Client,
+    calls: calls::Calls,
     pool: sqlx::PgPool,
     secret: String,
-    client: gateway::Backend,
-    port: u16,
+
     bcrypt: tokio::sync::Semaphore,
 }
 #[derive(Deserialize, Default)]
@@ -173,20 +192,35 @@ async fn main() {
         .acquire_timeout(Duration::from_secs(4))
         .connect_lazy_with(opts);
     let a = Arc::new(App {
+        push: Default::default(),
+        news: Default::default(),
+        started: std::time::Instant::now(),
+        http: reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(90))
+            .build()
+            .unwrap(),
+        calls: Default::default(),
         pool,
         secret,
-        client: gateway::client(),
-        port: env::var("LEGACY_PORT")
-            .unwrap_or("3101".into())
-            .parse()
-            .unwrap(),
         bcrypt: tokio::sync::Semaphore::new(3),
     });
-    let native = Router::new()
+    let native = people::routes()
+        .merge(actions::routes())
+        .merge(ai::routes())
+        .merge(push::routes())
+        .merge(news::routes())
+        .merge(media::routes())
+        .merge(profile::routes())
+        .merge(calls::routes())
+        .merge(rooms::routes())
+        .merge(groups::routes())
+        .merge(friends::routes())
+        .merge(sessions::routes())
         .route("/api/auth/me", get(account::me))
         .route("/api/auth/{action}", axum::routing::post(account::auth))
         .route("/api/chat/conversations", get(inbox::list))
-        .route("/api/chat/{room}/messages", get(messages))
+        .route("/api/chat/{room}/messages", get(messages).post(write::send))
         .route("/api/chat/{room}/pins", get(pins))
         .route("/api/chat/{room}/search", get(search_route))
         .layer(axum::middleware::from_fn_with_state(
@@ -195,44 +229,46 @@ async fn main() {
         ))
         .layer(tower_http::compression::CompressionLayer::new().br(false))
         .layer(tower_http::cors::CorsLayer::permissive());
-    let app = native
-        .method_not_allowed_fallback(gateway::legacy)
-        .route(
-            "/api/health",
-            get(|| async { Json(json!({"status":"ok","engine":"rust","timestamp":sqlx_time()})) }),
-        )
-        .fallback(gateway::legacy)
-        .with_state(a.clone());
-    let port: u16 = env::var("PORT").unwrap_or("3000".into()).parse().unwrap();
-    assert_ne!(
-        port,
-        env::var("LEGACY_PORT")
-            .unwrap_or("3101".into())
-            .parse::<u16>()
-            .unwrap()
+    let native = native.route(
+        "/api/health",
+        get(|| async { Json(json!({"status":"ok","engine":"rust","timestamp":sqlx_time()})) }),
     );
+    let app = realtime::mount(
+        native
+            .merge(admin::routes(a.clone()))
+            .route(
+                "/health",
+                get(|| async { Json(json!({"status":"ok","time":sqlx_time()})) }),
+            )
+            .route(
+                "/api/client-error",
+                axum::routing::post(|| async { Json(json!({"ok":true})) }),
+            )
+            .route(
+                "/api/client_debug",
+                axum::routing::post(|| async { Json(json!({"status":"ok"})) }),
+            )
+            .nest_service("/uploads", tower_http::services::ServeDir::new("uploads"))
+            .nest_service(
+                "/admin",
+                tower_http::services::ServeDir::new("admin_dashboard").fallback(
+                    tower_http::services::ServeFile::new("admin_dashboard/index.html"),
+                ),
+            )
+            .fallback_service(
+                tower_http::services::ServeDir::new("public")
+                    .precompressed_br()
+                    .precompressed_gzip(),
+            )
+            .with_state(a.clone()),
+        a.clone(),
+    );
+    let port: u16 = env::var("PORT").unwrap_or("3000".into()).parse().unwrap();
     let listener =
         tokio::net::TcpListener::bind((env::var("BIND_HOST").unwrap_or("127.0.0.1".into()), port))
             .await
             .unwrap();
-    if env::var("FLASH_COMPAT").as_deref() == Ok("1") {
-        let (writer, key) = write::start(a).await;
-        let mut child = tokio::process::Command::new("node")
-            .arg("server.js")
-            .env("FLASH_WRITER", writer)
-            .env("FLASH_KEY", key)
-            .env("PORT", env::var("LEGACY_PORT").unwrap_or("3101".into()))
-            .env("LEGACY_BIND", "127.0.0.1")
-            .kill_on_drop(true)
-            .spawn()
-            .expect("start compatibility service");
-        tokio::select! {
-        status=child.wait()=>panic!("compatibility server exited {status:?}"),
-        result=axum::serve(listener,app)=>result.unwrap(),
-        }
-    } else {
-        axum::serve(listener, app).await.unwrap();
-    }
+    axum::serve(listener, app).await.unwrap();
 }
 fn sqlx_time() -> String {
     chrono::Utc::now().to_rfc3339()

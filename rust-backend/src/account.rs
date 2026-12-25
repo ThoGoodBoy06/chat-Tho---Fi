@@ -46,7 +46,7 @@ pub async fn me(State(a): State<Arc<App>>, h: HeaderMap) -> Response {
         Err(e) => fail(e),
     }
 }
-async fn hash(a: &App, p: String) -> R<String> {
+pub(super) async fn hash(a: &App, p: String) -> R<String> {
     let _permit = a
         .bcrypt
         .try_acquire()
@@ -57,14 +57,14 @@ async fn hash(a: &App, p: String) -> R<String> {
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 async fn execute(a: &App, action: &str, v: Value) -> R<Response> {
-    let p = get(
-        &v,
-        if action == "reset-password" {
-            "newPassword"
-        } else {
-            "password"
-        },
-    );
+    let p = v[if action == "reset-password" {
+        "newPassword"
+    } else {
+        "password"
+    }]
+    .as_str()
+    .unwrap_or("")
+    .to_owned();
     if p.is_empty() || p.len() > 72 {
         return Err(StatusCode::BAD_REQUEST);
     }
