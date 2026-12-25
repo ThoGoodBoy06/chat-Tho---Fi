@@ -1,5 +1,13 @@
-//! Private read service. The existing authenticated router supplies identity.
-use axum::{extract::{Path, Query, State}, http::{HeaderMap, StatusCode}, routing::get, Json, Router};
+mod account;
+mod gateway;
+mod inbox;
+mod write;
+use axum::{
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    routing::get,
+    Json, Router,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -8,9 +16,16 @@ use std::{env, sync::Arc, time::Duration};
 struct App {
     pool: sqlx::PgPool,
     secret: String,
+    client: gateway::Backend,
+    port: u16,
+    bcrypt: tokio::sync::Semaphore,
 }
-#[derive(Deserialize,Default)]
-struct Args {q: Option<String>}
+#[derive(Deserialize, Default)]
+struct Args {
+    q: Option<String>,
+    before: Option<String>,
+    limit: Option<i64>,
+}
 type Response = (StatusCode, Json<Value>);
 fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"success":false,"message":message})))
@@ -40,60 +55,195 @@ const SEARCH: &str = r#"
  AND strpos(lower(m.content),lower($3))>0
  ORDER BY m."createdAt" DESC NULLS LAST,m.id DESC LIMIT 50"#;
 
-fn query(search:bool)->String{
-    let body=if search {SEARCH} else {PINS};
-    format!(r#"WITH member AS (
+fn query(search: bool) -> String {
+    let body = if search { SEARCH } else { PINS };
+    format!(
+        r#"WITH member AS (
       SELECT "deletedAt" AS cutoff FROM "ConversationMembers"
       WHERE "conversationId"=$1 AND "userId"=$2 ORDER BY "joinedAt" DESC LIMIT 1
     ) SELECT CASE WHEN EXISTS (SELECT 1 FROM member)
       THEN coalesce((SELECT json_agg(item) FROM ({body}) AS visible),'[]'::json)
-      ELSE NULL END"#)
+      ELSE NULL END"#
+    )
 }
-async fn read(State(app):State<Arc<App>>,Path((room,action)):Path<(String,String)>,headers:HeaderMap,Query(args):Query<Args>)->Response{
-    let field=|key:&str|headers.get(key).and_then(|h|h.to_str().ok()).unwrap_or("");
-    let user=field("x-flash-user");
-    if field("x-flash-service")!=app.secret || user.is_empty(){
-        return error(StatusCode::UNAUTHORIZED,"Cần xác thực.");
-    }
-    let search=match action.as_str(){
-        "search"=>true,"pins"=>false,_=>return error(StatusCode::NOT_FOUND,"Không tìm thấy.")
+async fn read(
+    State(app): State<Arc<App>>,
+    Path((room, action)): Path<(String, String)>,
+    headers: HeaderMap,
+    Query(args): Query<Args>,
+) -> Response {
+    let u = match account::identity(&app, &headers).await {
+        Ok(u) => u,
+        Err(e) => return fail(e),
     };
-    let q=args.q.unwrap_or_default();
-    if search && (q.trim().is_empty()||q.len()>4096){
-        return error(StatusCode::BAD_REQUEST,"Từ khóa không hợp lệ.");
+    let user = account::get(&u, "id");
+    if action == "messages" {
+        return inbox::history(&app, room, user, args)
+            .await
+            .unwrap_or_else(fail);
     }
-    let sql=query(search);
-    let mut stmt=sqlx::query_scalar::<_,Option<Value>>(&sql).bind(room).bind(user).persistent(false);
-    if search {stmt=stmt.bind(q);}
-    match tokio::time::timeout(Duration::from_secs(8),stmt.fetch_one(&app.pool)).await{
-        Ok(Ok(Some(data)))=>{
-            let mut body=json!({"success":true});
-            if search {body["total"]=json!(data.as_array().map_or(0,Vec::len));}
-            body["data"]=data;
-            (StatusCode::OK,Json(body))
+    let search = match action.as_str() {
+        "search" => true,
+        "pins" => false,
+        _ => return error(StatusCode::NOT_FOUND, "Không tìm thấy."),
+    };
+    let q = args.q.unwrap_or_default();
+    if search && (q.trim().is_empty() || q.len() > 4096) {
+        return error(StatusCode::BAD_REQUEST, "Từ khóa không hợp lệ.");
+    }
+    let sql = query(search);
+    let mut stmt = sqlx::query_scalar::<_, Option<Value>>(&sql)
+        .bind(room)
+        .bind(user)
+        .persistent(false);
+    if search {
+        stmt = stmt.bind(q);
+    }
+    match tokio::time::timeout(Duration::from_secs(8), stmt.fetch_one(&app.pool)).await {
+        Ok(Ok(Some(data))) => {
+            let mut body = json!({"success":true});
+            if search {
+                body["total"] = json!(data.as_array().map_or(0, Vec::len));
+            }
+            body["data"] = data;
+            (StatusCode::OK, Json(body))
+        }
+        Ok(Ok(None)) => error(
+            StatusCode::FORBIDDEN,
+            "Bạn không thuộc cuộc trò chuyện này.",
+        ),
+        _ => error(StatusCode::SERVICE_UNAVAILABLE, "Chưa tải được dữ liệu."),
+    }
+}
+macro_rules! handler {
+    ($f:ident,$name:literal) => {
+        async fn $f(
+            a: State<Arc<App>>,
+            Path(room): Path<String>,
+            h: HeaderMap,
+            q: Query<Args>,
+        ) -> Response {
+            read(a, Path((room, $name.into())), h, q).await
+        }
+    };
+}
+handler!(messages, "messages");
+handler!(pins, "pins");
+handler!(search_route, "search");
+type R<T> = Result<T, StatusCode>;
+fn ok(data: Value) -> Response {
+    (StatusCode::OK, Json(data))
+}
+fn db(e: sqlx::Error) -> StatusCode {
+    if e.as_database_error()
+        .is_some_and(|e| e.is_unique_violation())
+    {
+        return StatusCode::CONFLICT;
+    }
+    eprintln!(
+        "PostgreSQL error: {:?}",
+        e.as_database_error().and_then(|e| e.code())
+    );
+    StatusCode::SERVICE_UNAVAILABLE
+}
+fn fail(e: StatusCode) -> Response {
+    error(
+        e,
+        match e.as_u16() {
+            401 => "Sai thông tin đăng nhập hoặc phiên đã hết hạn.",
+            403 => "Truy cập bị từ chối.",
+            409 => "Tên tài khoản đã được sử dụng.",
+            400 => "Vui lòng kiểm tra thông tin đã nhập.",
+            404 => "Không tìm thấy dữ liệu.",
+            429 => "Hãy thử lại sau ít giây.",
+            _ => "Dịch vụ tạm thời không khả dụng.",
         },
-        Ok(Ok(None))=>error(StatusCode::FORBIDDEN,"Bạn không thuộc cuộc trò chuyện này."),
-        _=>error(StatusCode::SERVICE_UNAVAILABLE,"Chưa tải được dữ liệu.")
-    }
+    )
 }
 #[tokio::main]
-async fn main(){
-    let secret=env::var("FLASH_INTERNAL_TOKEN").expect("missing internal token");
-    assert!(secret.len()>=32);
-    let url=env::var("DATABASE_URL").expect("missing DATABASE_URL");
-    let opts=url.parse::<PgConnectOptions>().expect("invalid PostgreSQL configuration");
-    let pool=PgPoolOptions::new().max_connections(2).acquire_timeout(Duration::from_secs(4)).connect_lazy_with(opts);
-    let app=Router::new().route("/health",get(||async{Json(json!({"status":"ok"}))}))
-        .route("/chat/{room}/{action}",get(read)).with_state(Arc::new(App{pool,secret}));
-    let socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    println!("{}",socket.local_addr().unwrap().port());
-    axum::serve(socket,app).await.unwrap();
+async fn main() {
+    let secret = env::var("JWT_SECRET").expect("missing JWT_SECRET");
+    assert!(!secret.is_empty());
+    let url = env::var("DATABASE_URL").expect("missing DATABASE_URL");
+    let opts = url
+        .parse::<PgConnectOptions>()
+        .expect("invalid PostgreSQL configuration");
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .acquire_timeout(Duration::from_secs(4))
+        .connect_lazy_with(opts);
+    let a = Arc::new(App {
+        pool,
+        secret,
+        client: gateway::client(),
+        port: env::var("LEGACY_PORT")
+            .unwrap_or("3101".into())
+            .parse()
+            .unwrap(),
+        bcrypt: tokio::sync::Semaphore::new(3),
+    });
+    let native = Router::new()
+        .route("/api/auth/me", get(account::me))
+        .route("/api/auth/{action}", axum::routing::post(account::auth))
+        .route("/api/chat/conversations", get(inbox::list))
+        .route("/api/chat/{room}/messages", get(messages))
+        .route("/api/chat/{room}/pins", get(pins))
+        .route("/api/chat/{room}/search", get(search_route))
+        .layer(axum::middleware::from_fn_with_state(
+            a.clone(),
+            gateway::policy,
+        ))
+        .layer(tower_http::compression::CompressionLayer::new().br(false))
+        .layer(tower_http::cors::CorsLayer::permissive());
+    let app = native
+        .method_not_allowed_fallback(gateway::legacy)
+        .route(
+            "/api/health",
+            get(|| async { Json(json!({"status":"ok","engine":"rust","timestamp":sqlx_time()})) }),
+        )
+        .fallback(gateway::legacy)
+        .with_state(a.clone());
+    let port: u16 = env::var("PORT").unwrap_or("3000".into()).parse().unwrap();
+    assert_ne!(
+        port,
+        env::var("LEGACY_PORT")
+            .unwrap_or("3101".into())
+            .parse::<u16>()
+            .unwrap()
+    );
+    let listener =
+        tokio::net::TcpListener::bind((env::var("BIND_HOST").unwrap_or("127.0.0.1".into()), port))
+            .await
+            .unwrap();
+    if env::var("FLASH_COMPAT").as_deref() == Ok("1") {
+        let (writer, key) = write::start(a).await;
+        let mut child = tokio::process::Command::new("node")
+            .arg("server.js")
+            .env("FLASH_WRITER", writer)
+            .env("FLASH_KEY", key)
+            .env("PORT", env::var("LEGACY_PORT").unwrap_or("3101".into()))
+            .env("LEGACY_BIND", "127.0.0.1")
+            .kill_on_drop(true)
+            .spawn()
+            .expect("start compatibility service");
+        tokio::select! {
+        status=child.wait()=>panic!("compatibility server exited {status:?}"),
+        result=axum::serve(listener,app)=>result.unwrap(),
+        }
+    } else {
+        axum::serve(listener, app).await.unwrap();
+    }
+}
+fn sqlx_time() -> String {
+    chrono::Utc::now().to_rfc3339()
 }
 #[test]
-fn bounded_search_only(){
+fn bounded_search_only() {
     assert!(query(true).contains("LIMIT 50"));
     assert!(!query(false).contains("$3"));
-    for sql in [query(false),query(true)]{
-        assert!(sql.contains("JOIN member")&&sql.contains("deletedBy")&&sql.contains("isRecalled"));
+    for sql in [query(false), query(true)] {
+        assert!(
+            sql.contains("JOIN member") && sql.contains("deletedBy") && sql.contains("isRecalled")
+        );
     }
 }

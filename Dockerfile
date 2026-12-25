@@ -22,7 +22,7 @@ COPY . .
 RUN npx prisma generate
 
 COPY --from=reads /reads/target/release/flashchat-api /usr/local/bin/flashchat-api
-ENV FLASH_RUST_BIN=/usr/local/bin/flashchat-api
+ENV FLASH_COMPAT=1 BIND_HOST=0.0.0.0
 EXPOSE 3000
 
-CMD ["node", "server.js"]
+CMD ["/usr/local/bin/flashchat-api"]

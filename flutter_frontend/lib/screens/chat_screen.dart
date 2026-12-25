@@ -2183,7 +2183,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                           )
                         : ListView.builder(
                             physics: _getAdaptiveScrollPhysics(context),
-                            cacheExtent: 800,
+                            cacheExtent: MediaQuery.sizeOf(context).width < 600 ? 320 : 800,
                             addAutomaticKeepAlives: false,
                             addRepaintBoundaries: true,
                             itemCount: filteredList.length,
@@ -3101,7 +3101,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                           controller: _scrollController,
                           reverse: true,
                           physics: _getAdaptiveScrollPhysics(context),
-                          cacheExtent: 800,
+                          cacheExtent: MediaQuery.sizeOf(context).width < 600 ? 320 : 800,
                         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                         addAutomaticKeepAlives: false,
                         addRepaintBoundaries: true,
@@ -4241,7 +4241,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                     : RepaintBoundary(
                         child: ListView.builder(
                           controller: _aiScrollController,
-                          cacheExtent: 800,
+                          cacheExtent: MediaQuery.sizeOf(context).width < 600 ? 320 : 800,
                           addRepaintBoundaries: true,
                           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),

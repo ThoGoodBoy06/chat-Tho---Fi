@@ -1,4 +1,3 @@
-const rustRead = require('../services/flashchat-rust');
 const express = require("express");
 const router = express.Router();
 const chatController = require("../controllers/chat.controller");
@@ -49,8 +48,8 @@ router.delete("/messages/:messageId/me", chatController.deleteMessageForMe);
 
 // API cho tính năng Ghim, Tìm kiếm, Chuyển tiếp, Link Preview
 router.post("/messages/:messageId/pin", chatController.pinMessage);
-router.get("/:conversationId/pins", rustRead('pins'), chatController.getPinnedMessages);
-router.get("/:conversationId/search", rustRead('search'), chatController.searchMessages);
+router.get("/:conversationId/pins", chatController.getPinnedMessages);
+router.get("/:conversationId/search", chatController.searchMessages);
 router.post("/messages/forward", chatController.forwardMessage);
 router.get("/link-preview", chatController.getLinkPreview);
 

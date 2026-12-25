@@ -25,6 +25,12 @@ Rebuild from source before deploying Pages. Generated web bundles tracked in the
 
 ## Rust service
 
-The Dockerfile builds the Rust service and sets FLASH_RUST_BIN. For an existing Node deployment, build with `cargo build --locked --release --manifest-path rust-backend/Cargo.toml` and set FLASH_RUST_BIN to the absolute path of the flashchat-api executable. Use the existing PostgreSQL DATABASE_URL with TLS. No new tables are needed.
+The Docker entry point runs flashchat-api on PORT (default 3000). Set JWT_SECRET and DATABASE_URL in the hosting environment, along with the existing Node configuration. Use a TLS PostgreSQL URL. Keep up to four extra database connections available. No new tables are required.
 
-Express authenticates users and hands off message searches and pins to a Rust child process on a random loopback port. The process gets an ephemeral internal token. Its pool uses at most two additional connections. Unset FLASH_RUST_BIN and restart to use Prisma only. Other routes, uploads, calls and sockets still run in Node. Before production rollout, check both endpoints against a staging database, including deleted messages, nonmembers, a revoked session and a real user's pins. Never commit credentials.
+Rust handles authentication, account creation, reset tokens, conversation lists, paginated history, search, pins and message insertion. FLASH_COMPAT=1 starts server.js on loopback (LEGACY_PORT defaults to 3101). Node prepares uploads and message payloads, calls the private Rust writer, then handles Socket.IO and push delivery. Other endpoints including groups, admin, calls and media still require Node. Running node server.js directly uses the original Prisma writer. Do not configure FLASH_WRITER or FLASH_KEY manually.
+
+The Pages preview uses the existing backend until a separate server rollout. Verify production schema compatibility, login with existing accounts, delivery to two devices, upload, push and calling on staging before switching traffic. The health endpoint reports the HTTP process only.
+
+## Local checks
+
+Run cargo test --locked and cargo build --locked in rust-backend. From rust-backend/checks run npm install, node integration.mjs and node shell.cjs with Node 22+. If using a separate Cargo target directory set FLASH_TEST_BIN to the absolute binary path. Use an unprivileged account. The integration suite uses a temporary PostgreSQL instance with simplified fixture tables and simulated compatibility servers on loopback. Ports 56138, 39721 and 39722 must be available. The shell test measures cached HTML response time only.

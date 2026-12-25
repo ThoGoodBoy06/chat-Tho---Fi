@@ -47,6 +47,8 @@
       }
       async function cleanStaleCachesIfNeeded() {
         if (!('caches' in window) || navigator.onLine === false) return;
+        const active = navigator.serviceWorker?.controller;
+        if (!active || new URL(active.scriptURL).searchParams.get('shell') === '2') return;
         const names = await caches.keys();
         const staleNames = names.filter(function (name) {
           return (name.startsWith('chat-thofi-assets-') || name === 'flutter-app-cache') &&
@@ -2915,6 +2917,7 @@
             const variant = new URL(canvasKit.name).pathname.split('/')[2];
             workerUrl.searchParams.set('canvaskit', variant === 'canvaskit.wasm' ? 'full' : variant);
           }
+          workerUrl.searchParams.set('shell', '2');
           navigator.serviceWorker.register(workerUrl, {updateViaCache: 'none'}).then(function () {
             console.log('[PWA] Service Worker đăng ký thành công cho PWA');
           }).catch(function (err) {

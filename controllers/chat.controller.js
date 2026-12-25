@@ -601,7 +601,20 @@ exports.sendMessage = async(req, res) => {
             where: {id: replyMessageId},
             include: {Users: {select: {id: true, fullName: true}}}
         }).catch(() => null) : Promise.resolve(null);
-        const newMessage = await prisma.messages.create({
+        let newMessage;
+        if (process.env.FLASH_WRITER) {
+            // Never retry via Prisma after an ambiguous write failure.
+            const result = await fetch(process.env.FLASH_WRITER, {
+                method: 'POST',
+                headers: {'content-type': 'application/json', 'x-writer': process.env.FLASH_KEY},
+                body: JSON.stringify({senderId, conversationId, content: finalContent,
+                    kind: type || 'text', image: isImageContent, video: isVideoContent,
+                    replyMessageId: replyMessageId || null})
+            });
+            const saved = await result.json();
+            if (!result.ok) return res.status(result.status).json(saved);
+            newMessage = saved;
+        } else newMessage = await prisma.messages.create({
             data: {
                 id: uuidv4(),
                 conversationId,
