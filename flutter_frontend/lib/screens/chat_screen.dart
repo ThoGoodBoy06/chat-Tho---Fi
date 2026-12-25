@@ -37,6 +37,7 @@ import 'other_user_profile_screen.dart';
 import 'profile_tab.dart';
 import 'settings_screen.dart';
 import '../utils/web_helpers.dart';
+import '../services/fcm_service.dart';
 import '../utils/call_media.dart';
 import '../utils/call_navigation.dart';
 import '../utils/call_session.dart';
@@ -339,6 +340,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
       _switchComposer();
       provider.setChatVisible(!kIsWeb || html.document.hidden != true);
       provider.fetchConversations();
+      provider.onIncomingPreview = _showPreview;
       provider.onNewMessageReceived = _scrollToBottomIfNearBottom;
       provider.onConversationSelected = _jumpToBottom;
       _initCallListeners();
@@ -384,6 +386,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
       }
     });
     SocketService.requestPendingCall();
+    FCMService.opened.removeListener(_openNativePush);
+    FCMService.opened.addListener(_openNativePush);
+    _openNativePush();
     _pushIntentSub ??= listenWebPushIntent(_handlePushIntent);
     final pushIntent = consumeWebPushIntent();
     final params = Uri.base.queryParameters;
@@ -416,6 +421,69 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
         } catch (_) {}
       }
     });
+  }
+
+  OverlayEntry? _preview;
+  Timer? _previewTimer;
+
+  void _hidePreview() {
+    _previewTimer?.cancel();
+    _preview?.remove();
+    _preview = null;
+  }
+
+  void _showPreview(MessageModel msg, Map data) {
+    if (!mounted || _isCallRoomShowing || _isIncomingCallShowing ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+    final room = context.read<ChatProvider>().conversations.where((c) => c.id == msg.conversationId).firstOrNull;
+    final member = room?.members.where((m) => m.id == msg.senderId).firstOrNull;
+    final user = data['Users'] is Map ? data['Users'] as Map : const {};
+    final name = member?.fullName ?? user['fullName']?.toString() ?? room?.name ?? 'FlashChat';
+    final title = room?.isGroup == true ? '$name · ' + room!.name : name;
+    final image = _partnerAvatarProvider(member?.avatar ?? user['avatar']?.toString() ?? room?.avatar);
+    final body = data['expiresAt'] != null || data['selfDestructDuration'] != null
+      ? 'Đã gửi tin nhắn tự hủy' : switch (msg.type) {
+        'image' => 'Đã gửi một ảnh',
+        'audio' || 'voice' => 'Đã gửi tin nhắn thoại',
+        'video' => 'Đã gửi một video',
+        'sticker' => 'Đã gửi một nhãn dán',
+        'text' when !msg.content.startsWith('data:') => msg.content,
+        _ => 'Đã gửi tệp đính kèm',
+      };
+    _hidePreview();
+    final key = UniqueKey();
+    _preview = OverlayEntry(builder: (ctx) => Positioned(
+      top: MediaQuery.of(ctx).padding.top + 8, left: 12, right: 12,
+      child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 440),
+        child: TweenAnimationBuilder<double>(
+          duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic,
+          tween: Tween(begin: -1.2, end: 0),
+          builder: (_, y, child) => FractionalTranslation(translation: Offset(0,y),child: child),
+          child: Dismissible(key: key, direction: DismissDirection.up,
+            onDismissed: (_) => _hidePreview(),
+            child: Material(elevation: 8, shadowColor: Colors.black38, borderRadius: BorderRadius.circular(22),
+              clipBehavior: Clip.antiAlias,
+              child: ListTile(
+                leading: CircleAvatar(radius: 22, foregroundImage: image,
+                  child: Text(name.isEmpty ? '?' : name.characters.first.toUpperCase())),
+                title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 15,fontWeight: FontWeight.w700)),
+                subtitle: Text(body,maxLines: 2,overflow: TextOverflow.ellipsis),
+                trailing: IconButton(tooltip: 'Ẩn thông báo',icon: const Icon(Icons.close,size: 18),onPressed: _hidePreview),
+                onTap: () {
+                  _hidePreview();
+                  _handlePushIntent({'conversationId':msg.conversationId});
+                },
+              ))))))));
+    Overlay.of(context).insert(_preview!);
+    _previewTimer = Timer(const Duration(seconds: 5), _hidePreview);
+  }
+
+  void _openNativePush() {
+    final intent = FCMService.opened.value;
+    if (intent == null || !mounted) return;
+    FCMService.opened.value = null;
+    _handlePushIntent(intent);
   }
 
   Future<void> _handlePushIntent(Map<String,dynamic> intent) async {
@@ -605,7 +673,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
     _pendingRefreshTimer?.cancel();
     _focusScrollTimer?.cancel();
     _incomingCallSub?.cancel();
+    FCMService.opened.removeListener(_openNativePush);
     _pushIntentSub?.cancel();
+    _boundProvider?.onIncomingPreview = null;
+    _hidePreview();
     _boundProvider?.onNewMessageReceived = null;
     _boundProvider?.onConversationSelected = null;
     _boundProvider?.removeListener(_switchComposer);

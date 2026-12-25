@@ -420,6 +420,7 @@ class ChatProvider extends ChangeNotifier {
   Set<String> starredMessageIds = {};
 
   /// Callback để thông báo cho UI cuộn xuống khi có tin nhắn mới
+  void Function(MessageModel, Map)? onIncomingPreview;
   VoidCallback? onNewMessageReceived;
 
   /// Callback khi mở cuộc trò chuyện mới để nhảy ngay xuống tin nhắn mới nhất
@@ -482,6 +483,10 @@ class ChatProvider extends ChangeNotifier {
         if (messageChanged) onNewMessageReceived?.call();
       }
       if (newMsg.senderId != currentUser?.id) {
+        if (_chatVisible && convId != null && convId != selectedConversation?.id &&
+            newMsg.type != 'system' && data['_isSocketRelay'] != true) {
+          onIncomingPreview?.call(newMsg, data);
+        }
         SocketService.playReceiveSound();
         SocketService.emitMarkAsDelivered(newMsg.id,
             conversationId: newMsg.conversationId);

@@ -16,7 +16,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/users/cover", post(cover))
         .route("/api/users/{id}/avatar", get(photo))
         .route("/api/users/{id}/cover", get(banner))
-        .route("/api/users/fcm-token", post(device))
+        .route("/api/users/fcm-token", post(device).delete(unregister))
         .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024))
 }
 type A = State<Arc<App>>;
@@ -199,6 +199,19 @@ async fn device(State(a): A, h: HeaderMap, Json(v): Json<Value>) -> Response {
         sqlx::query(r#"INSERT INTO "UserDevices"(id,"userId","deviceId","fcmToken",platform,"updatedAt") VALUES($1,$2,$3,$4,$5,now())"#).bind(uuid::Uuid::new_v4().to_string()).bind(&me).bind(device).bind(&token).bind(platform).persistent(false).execute(&mut *tx).await.map_err(db)?;
         sqlx::query(r#"UPDATE "Users" SET "fcmToken"=CASE WHEN id=$1 THEN $2 ELSE NULL END WHERE id=$1 OR "fcmToken"=$2"#).bind(me).bind(token).persistent(false).execute(&mut *tx).await.map_err(db)?;
         tx.commit().await.map_err(db)?;
+        Ok(ok(json!({"success":true})))
+    };
+    fut.await.unwrap_or_else(fail)
+}
+
+async fn unregister(State(a): State<Arc<App>>, h: HeaderMap, Json(v): Json<Value>) -> Response {
+    let fut = async {
+        let me = field(&account::identity(&a, &h).await?, "id");
+        let token = field(&v, "fcmToken");
+        if token.is_empty() {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        sqlx::query(r#"WITH removed AS (DELETE FROM "UserDevices" WHERE "userId"=$1 AND "fcmToken"=$2) UPDATE "Users" SET "fcmToken"=NULL WHERE id=$1 AND "fcmToken"=$2"#).bind(me).bind(token).persistent(false).execute(&a.pool).await.map_err(db)?;
         Ok(ok(json!({"success":true})))
     };
     fut.await.unwrap_or_else(fail)

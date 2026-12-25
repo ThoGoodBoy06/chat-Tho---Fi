@@ -218,6 +218,7 @@ class _ChatThoFiAppState extends State<ChatThoFiApp> {
 
   void _onLogout() async {
     _authRevision++;
+    await FCMService.logout();
     await ApiService.clearToken();
     SocketService.disconnect();
     if (mounted) {

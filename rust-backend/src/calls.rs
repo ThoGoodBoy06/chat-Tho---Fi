@@ -118,6 +118,7 @@ async fn request(
         .await;
     let mut notice = c.incoming.clone();
     notice["type"] = json!("incoming_call");
+    notice["expiresAt"] = json!(chrono::Utc::now().timestamp_millis() + 45000);
     push::notify(
         a.clone(),
         vec![callee],

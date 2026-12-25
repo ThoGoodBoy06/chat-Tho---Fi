@@ -101,8 +101,22 @@ async fn send(
     }
     data.insert("title".into(), json!(title));
     data.insert("body".into(), json!(body));
+    let call = data.get("type").and_then(Value::as_str) == Some("incoming_call");
+    let ttl = if call { "45" } else { "86400" };
+    let channel = if call {
+        "incoming_calls_v3"
+    } else {
+        "chat_messages_v3"
+    };
+    let mut android = json!({"channel_id":channel});
+    let mut aps = json!({"sound":"default"});
+    if let Some(room) = data.get("conversationId").and_then(Value::as_str) {
+        let tag = format!("{}-{room}", if call { "call" } else { "chat" });
+        android["tag"] = json!(tag);
+        aps["thread-id"] = json!(tag);
+    }
     let tasks=tokens.into_iter().map(|token|{
- let message=json!({"message":{"token":token,"notification":{"title":title,"body":body},"data":data,"android":{"priority":"HIGH"},"apns":{"payload":{"aps":{"sound":"default"}}},"webpush":{"headers":{"Urgency":"high"},"notification":{"icon":"/icon.png","badge":"/icon.png"}}}});
+ let message=json!({"message":{"token":token,"notification":{"title":title,"body":body},"data":data,"android":{"priority":"HIGH","ttl":format!("{ttl}s"),"notification":android},"apns":{"headers":{"apns-expiration":(chrono::Utc::now().timestamp()+if call{45}else{86400}).to_string()},"payload":{"aps":aps}},"webpush":{"headers":{"Urgency":"high","TTL":ttl},"notification":{"icon":"/icon.png","badge":"/icon.png"}}}});
  let req=a.http.post(&url).bearer_auth(&bearer).json(&message);
  async move{
  let Ok(response)=req.send().await else{return 0usize};

@@ -36,6 +36,9 @@
     if (!response.ok || result.success !== true) {
       throw new Error(result.message || 'Máy chủ chưa đăng ký được thông báo.');
     }
+    if (path === 'fcm-token' && body?.fcmToken) {
+      localStorage.setItem('flutter.registeredPushToken', JSON.stringify(body.fcmToken));
+    }
     return result;
   };
   let firebaseSdkPromise = null;
@@ -102,6 +105,7 @@
             if (data.callId) dispatchIntent({...data,type:'call_ended'});
             return;
           }
+          if (data.type === 'chat' && document.visibilityState === 'visible' && document.hasFocus()) return;
           const notice = payload.notification || {};
           registration.showNotification(notice.title || data.title || 'Tin nhắn mới', {
             body: notice.body || data.body || 'Bạn có tin nhắn mới',

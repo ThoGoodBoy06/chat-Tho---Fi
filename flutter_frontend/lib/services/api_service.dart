@@ -396,6 +396,19 @@ class ApiService {
   }
 
   // Update FCM Device Token (Hỗ trợ Đa thiết bị PWA & Mobile)
+  static Future<void> unregisterPush() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      final token = prefs.getString('registeredPushToken');
+      if (token == null) return;
+      final response = await _client.delete(Uri.parse('$baseUrl/users/fcm-token'),
+        headers: await _getHeaders(), body: jsonEncode({'fcmToken':token})
+      ).timeout(const Duration(seconds: 4));
+      if (response.statusCode == 200) await prefs.remove('registeredPushToken');
+    } catch (_) { debugPrint('Push unregister unavailable'); }
+  }
+
   static Future<bool> updateFcmToken(String fcmToken, {String platform = 'web', String? deviceId}) async {
     try {
       final headers = await _getHeaders();
@@ -411,7 +424,9 @@ class ApiService {
       debugPrint('🔥 [ApiService] Response updateFcmToken status: ${response.statusCode}');
       if (response.statusCode != 200) return false;
       final data = jsonDecode(response.body);
-      return data is Map && data['success'] == true;
+      if (data is! Map || data['success'] != true) return false;
+      await (await SharedPreferences.getInstance()).setString('registeredPushToken',fcmToken);
+      return true;
     } catch (e) {
       debugPrint('⚠️ Error in ApiService.updateFcmToken: $e');
       return false;

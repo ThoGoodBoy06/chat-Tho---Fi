@@ -28,9 +28,9 @@ async fn save(app: &App, m: Message) -> Response {
  AND ($8 IS NULL OR EXISTS (SELECT 1 FROM "Messages" WHERE id=$8 AND "conversationId"=$2))
  RETURNING *
  )
- SELECT to_jsonb(s) || jsonb_build_object('Users',jsonb_build_object('id',u.id,'fullName',u."fullName"),
+ SELECT to_jsonb(s) || jsonb_build_object('_pushGroup',CASE WHEN c.type='group' THEN coalesce(nullif(c.name,''),'Nhóm') END,'_pushPhoto',coalesce(u.avatar,'')<>'','Users',jsonb_build_object('id',u.id,'fullName',u."fullName"),
  'createdAt',s."createdAt" AT TIME ZONE 'UTC','updatedAt',s."updatedAt" AT TIME ZONE 'UTC')
- FROM saved s JOIN "Users" u ON u.id=s."senderId"
+ FROM saved s JOIN "Conversations" c ON c.id=s."conversationId" JOIN "Users" u ON u.id=s."senderId"
  "#).bind(uuid::Uuid::new_v4().to_string()).bind(m.conversation_id).bind(m.sender_id).bind(m.content).bind(m.kind).bind(m.image).bind(m.video).bind(m.reply_message_id).bind(m.expiry).persistent(false).fetch_optional(&app.pool).await;
     match row {
         Ok(Some(v)) => ok(v),
@@ -88,22 +88,77 @@ pub async fn send(
     if let Some(parent) = data["replyMessageId"].as_str() {
         if let Ok(Some(p))=sqlx::query_scalar::<_,Value>(r#"SELECT json_build_object('id',p.id,'senderId',p."senderId",'senderName',u."fullName",'type',p.type,'isRecalled',p."isRecalled",'content',CASE WHEN p."isRecalled" THEN '' ELSE left(p.content,300) END) FROM "Messages" p LEFT JOIN "Users" u ON u.id=p."senderId" WHERE p.id=$1 AND p."conversationId"=$2 AND NOT coalesce($3=ANY(p."deletedBy"),false)"#).bind(parent).bind(&room).bind(&id).persistent(false).fetch_optional(&a.pool).await{data["replyMessage"]=p;}
     }
+    let group = data
+        .as_object_mut()
+        .and_then(|o| o.remove("_pushGroup"))
+        .unwrap_or_default();
+    let photo = data.as_object_mut().and_then(|o| o.remove("_pushPhoto")) == Some(json!(true));
+    let sender = account::get(&data["Users"], "fullName");
+    let title = match group.as_str() {
+        Some(name) => format!("{sender} · {name}"),
+        None => sender,
+    };
+    let avatar = env::var("RENDER_EXTERNAL_URL")
+        .ok()
+        .filter(|url| photo && url.starts_with("https://"))
+        .map(|url| format!("{}/api/users/{id}/avatar", url.trim_end_matches('/')));
+    let preview = push_preview(&data, v["selfDestructDuration"].as_i64().unwrap_or(0) > 0);
     data["clientTempId"] = v["clientTempId"].clone();
     data["Users"]["avatar"] = json!(format!("/api/users/{id}/avatar"));
     let _ = io.to(ids.clone()).emit("receive_message", &data).await;
     push::notify(
         a,
         ids.into_iter().filter(|peer| peer != &id).collect(),
-        account::get(&u, "fullName"),
-        if kind == "text" {
-            account::get(&v, "content").chars().take(180).collect()
-        } else {
-            "Tệp đính kèm".into()
-        },
-        json!({"type":"chat","conversationId":room,"senderId":id,"messageId":data["id"]}),
+        title.chars().take(100).collect(),
+        preview,
+        json!({"type":"chat","avatar":avatar,"conversationId":room,"senderId":id,"messageId":data["id"]}),
     );
     (
         StatusCode::CREATED,
         Json(json!({"success":true,"data":data})),
     )
+}
+
+fn push_preview(message: &Value, ephemeral: bool) -> String {
+    if ephemeral {
+        return "Đã gửi tin nhắn tự hủy".into();
+    }
+    let text = message["content"].as_str().unwrap_or("").trim();
+    match message["type"].as_str().unwrap_or("text") {
+        "image" | "photo" => "Đã gửi một ảnh",
+        "video" => "Đã gửi một video",
+        "audio" | "voice" => "Đã gửi tin nhắn thoại",
+        "sticker" => "Đã gửi một nhãn dán",
+        "gif" => "Đã gửi ảnh GIF",
+        "location" => "Đã chia sẻ vị trí",
+        "text" if !text.is_empty() && !text.starts_with("data:") => {
+            let mut chars = text.chars();
+            let mut body: String = chars.by_ref().take(140).collect();
+            if chars.next().is_some() {
+                body.push('…')
+            }
+            return body.split_whitespace().collect::<Vec<_>>().join(" ");
+        }
+        _ => "Đã gửi tệp đính kèm",
+    }
+    .into()
+}
+#[test]
+fn private_push_previews() {
+    let text = json!({"type":"text","content":"Chào\n bạn"});
+    assert_eq!(push_preview(&text, false), "Chào bạn");
+    assert_eq!(push_preview(&text, true), "Đã gửi tin nhắn tự hủy");
+    assert_eq!(
+        push_preview(
+            &json!({"type":"image","content":"data:image/png;base64,secret"}),
+            false
+        ),
+        "Đã gửi một ảnh"
+    );
+    assert_eq!(
+        push_preview(&json!({"content":"👋".repeat(141)}), false)
+            .chars()
+            .count(),
+        141
+    );
 }
