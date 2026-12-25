@@ -129,7 +129,7 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
 
                 const SizedBox(height: 24),
 
-                // Animated Text ("Chat Tho-Fi") Sliding Up smoothly
+                // Animated Text ("FlashChat") Sliding Up smoothly
                 AnimatedBuilder(
                   animation: _textSlideController,
                   builder: (context, child) {
@@ -144,7 +144,7 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
                   child: Column(
                     children: [
                       Text(
-                        'Chat Tho-Fi',
+                        'FlashChat',
                         style: TextStyle(
                           fontSize: 34,
                           fontWeight: FontWeight.w800,
@@ -183,7 +183,7 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
                       ),
                       const SizedBox(height: 12),
                       Text(
-                        'Tho-Fi Ecosystem',
+                        'FlashChat',
                         style: TextStyle(
                           fontSize: 12,
                           color: const Color(0xFF94A3B8),

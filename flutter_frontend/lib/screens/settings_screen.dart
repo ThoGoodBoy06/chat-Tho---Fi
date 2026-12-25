@@ -55,7 +55,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
         ),
         content: const Text(
-          'Bạn có chắc chắn muốn đăng xuất khỏi tài khoản Chat Tho-Fi không?',
+          'Bạn có chắc chắn muốn đăng xuất khỏi tài khoản FlashChat không?',
           style: TextStyle(color: Color(0xFF475569)),
         ),
         actions: [
@@ -250,7 +250,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                             child: const Icon(Icons.info_outline_rounded, color: Color(0xFFF59E0B), size: 22),
                           ),
-                          title: Text('Phiên bản Chat Tho-Fi', style: TextStyle(color: textColor, fontWeight: FontWeight.w600, fontSize: 15)),
+                          title: Text('Phiên bản FlashChat', style: TextStyle(color: textColor, fontWeight: FontWeight.w600, fontSize: 15)),
                           subtitle: Text('v1.0.0 (Web & Mobile Release)', style: TextStyle(color: subTextColor, fontSize: 12.5)),
                           trailing: const Text('Mới nhất', style: TextStyle(color: Color(0xFF10B981), fontSize: 12, fontWeight: FontWeight.bold)),
                         ),
@@ -624,7 +624,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             const SizedBox(height: 8),
                             _buildIosStep('3', 'Mở app & Bật thông báo', 'Mở app từ biểu tượng ngoài màn hình chính, vào mục này và bấm "Bật thông báo trên thiết bị này" ➔ Chọn "Cho phép".', textColor, subTextColor),
                             const SizedBox(height: 8),
-                            _buildIosStep('4', 'Cài đặt iOS', 'Vào Cài đặt iPhone ➔ Thông báo ➔ Chat Tho-Fi ➔ Bật Màn hình khóa, Biểu ngữ và Âm thanh.', textColor, subTextColor),
+                            _buildIosStep('4', 'Cài đặt iOS', 'Vào Cài đặt iPhone ➔ Thông báo ➔ FlashChat ➔ Bật Màn hình khóa, Biểu ngữ và Âm thanh.', textColor, subTextColor),
                           ],
                         ),
                       ),

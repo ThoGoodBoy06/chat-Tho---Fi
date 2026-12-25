@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'app_typography.dart';
 import 'package:flutter/material.dart';
 

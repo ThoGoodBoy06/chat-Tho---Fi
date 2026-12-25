@@ -24,7 +24,7 @@ class TabHeading extends StatelessWidget {
                     scale: 1, width: 25, height: 25),
                 const SizedBox(width: 8),
                 const Expanded(
-                    child: Text('Chat Tho-Fi',
+                    child: Text('FlashChat',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(

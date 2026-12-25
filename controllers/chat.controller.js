@@ -1770,11 +1770,20 @@ exports.pinMessage = async (req, res) => {
 exports.getPinnedMessages = async (req, res) => {
     try {
         const { conversationId } = req.params;
+        const membership = await prisma.conversationMembers.findFirst({
+            where: { conversationId, userId: req.user.id },
+            orderBy: { joinedAt: 'desc' },
+            select: { deletedAt: true },
+        });
+        if (!membership) return res.status(403).json({ success: false, message: 'Bạn không thuộc cuộc trò chuyện này.' });
+        const visible = membership.deletedAt ? {createdAt:{gt:membership.deletedAt}} : {};
+
 
         const pinnedMessages = await prisma.messages.findMany({
-            where: { conversationId, isPinned: true, isRecalled: false },
+            where: { conversationId, ...visible, isPinned: true, isRecalled: false, NOT: { deletedBy: {has:req.user.id} } },
+            select: {id:true,content:true,type:true,pinnedAt:true,createdAt:true,Users:{select:{fullName:true}}},
             orderBy: { pinnedAt: "desc" },
-            include: { Users: { select: { id: true, fullName: true } } },
+
         });
 
         const mapped = pinnedMessages.map((m) => ({
@@ -1789,7 +1798,7 @@ exports.getPinnedMessages = async (req, res) => {
         res.status(200).json({ success: true, data: mapped });
     } catch (error) {
         console.error("❌ Lỗi khi lấy danh sách tin nhắn ghim:", error);
-        res.status(500).json({ success: false, message: "Lỗi hệ thống.", error: error.message });
+        res.status(500).json({ success: false, message: "Lỗi hệ thống.",  });
     }
 };
 
@@ -1800,6 +1809,14 @@ exports.getPinnedMessages = async (req, res) => {
 exports.searchMessages = async (req, res) => {
     try {
         const { conversationId } = req.params;
+        const membership = await prisma.conversationMembers.findFirst({
+            where: { conversationId, userId: req.user.id },
+            orderBy: { joinedAt: 'desc' },
+            select: { deletedAt: true },
+        });
+        if (!membership) return res.status(403).json({ success: false, message: 'Bạn không thuộc cuộc trò chuyện này.' });
+        const visible = membership.deletedAt ? {createdAt:{gt:membership.deletedAt}} : {};
+
         const q = req.query.q || "";
         const userId = req.user ? req.user.id : req.userId;
 
@@ -1812,12 +1829,13 @@ exports.searchMessages = async (req, res) => {
                 conversationId,
                 isRecalled: false,
                 type: "text",
+                ...visible,
                 content: { contains: q, mode: "insensitive" },
                 NOT: { deletedBy: { has: userId } },
             },
             orderBy: { createdAt: "desc" },
             take: 50,
-            include: { Users: { select: { id: true, fullName: true } } },
+            select: {id:true,content:true,senderId:true,createdAt:true,Users:{select:{fullName:true}}},
         });
 
         const mapped = results.map((m) => ({
@@ -1831,7 +1849,7 @@ exports.searchMessages = async (req, res) => {
         res.status(200).json({ success: true, data: mapped, total: mapped.length });
     } catch (error) {
         console.error("❌ Lỗi khi tìm kiếm tin nhắn:", error);
-        res.status(500).json({ success: false, message: "Lỗi hệ thống.", error: error.message });
+        res.status(500).json({ success: false, message: "Lỗi hệ thống.",  });
     }
 };
 

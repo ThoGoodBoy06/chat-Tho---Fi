@@ -40,10 +40,10 @@ class AuthIllustratedHeader extends StatelessWidget {
                               scale: 1,
                               width: 54,
                               height: 54,
-                              semanticLabel: 'Logo Chat Tho-Fi'),
+                              semanticLabel: 'Logo FlashChat'),
                           const SizedBox(width: 12),
                           Flexible(
-                              child: Text('Chat Tho-Fi',
+                              child: Text('FlashChat',
                                   style: TextStyle(
                                       color: color,
                                       fontSize: 21,

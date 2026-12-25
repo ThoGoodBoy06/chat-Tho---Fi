@@ -333,7 +333,7 @@ class _OtherUserProfileScreenState extends State<OtherUserProfileScreen> {
     final String username = _userData?['username'] ?? 'user';
     final String bio = (_userData?['bio'] != null && _userData!['bio'].toString().trim().isNotEmpty)
         ? _userData!['bio'].toString().trim()
-        : 'Đang sử dụng Chat Tho-Fi ✨';
+        : 'Đang sử dụng FlashChat ✨';
     final String targetUid = (_userData?['id']?.toString().isNotEmpty == true)
         ? _userData!['id'].toString()
         : widget.userId;

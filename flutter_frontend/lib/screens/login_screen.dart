@@ -337,7 +337,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                     Padding(
                                         padding: const EdgeInsets.symmetric(
                                             horizontal: 20),
-                                        child: Text('Chat Tho-Fi',
+                                        child: Text('FlashChat',
                                             style: TextStyle(
                                                 fontSize: 11, color: muted))),
                                     Expanded(

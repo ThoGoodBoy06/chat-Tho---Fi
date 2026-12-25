@@ -234,7 +234,7 @@ class _ChatThoFiAppState extends State<ChatThoFiApp> {
     final themeProvider = Provider.of<ThemeProvider>(context);
 
     return MaterialApp(
-      title: 'Chat Tho-Fi',
+      title: 'FlashChat',
       debugShowCheckedModeBanner: false,
       scrollBehavior: const SmoothWebScrollBehavior(),
       themeMode: themeProvider.themeMode,

@@ -1,3 +1,4 @@
+import '../utils/conversation_search.dart';
 import '../widgets/contacts_workspace.dart';
 import '../widgets/account_image_warmup.dart';
 import '../widgets/tab_design.dart';
@@ -131,6 +132,30 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
   bool _isAttachmentMenuOpen = false;
   bool _isTyping = false;
   final ValueNotifier<bool> _isTypingNotifier = ValueNotifier<bool>(false);
+  final _searchIndex = ConversationSearch();
+  final _drafts = <String, TextEditingValue>{};
+  String? _draftRoom;
+  String? _draftUser;
+  bool _draftOnly = false;
+  bool _restoringDraft = false;
+
+  void _switchComposer() {
+    final user = _boundProvider?.currentUser?.id;
+    final room = _boundProvider?.selectedConversationId;
+    if (user == _draftUser && room == _draftRoom) return;
+    if (user != _draftUser) _drafts.clear();
+    _draftUser = user;
+    _draftRoom = room;
+    _debounceTimer?.cancel();
+    _lastTypingEmission = null;
+    _restoringDraft = true;
+    try {
+      _textController.value = _drafts[room] ?? TextEditingValue.empty;
+    } finally {
+      _restoringDraft = false;
+    }
+  }
+
   String _searchQuery = '';
   bool _showEmojiPicker = false;
   int _selectedEmojiCategory = 0;
@@ -149,7 +174,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
 
   // AI Assistant Chat state
   final List<Map<String, String>> _aiMessages = [
-    {'sender': 'ai', 'content': 'Xin chào! Tôi là Trợ lý AI Chat Tho-Fi. Tôi có thể giúp gì cho bạn hôm nay?'}
+    {'sender': 'ai', 'content': 'Xin chào! Tôi là Trợ lý AI FlashChat. Tôi có thể giúp gì cho bạn hôm nay?'}
   ];
   final _aiTextController = TextEditingController();
   final FocusNode _aiFocusNode = FocusNode();
@@ -158,7 +183,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
   bool _hasLoadedAiHistory = false;
   final ScrollController _aiScrollController = ScrollController();
   String? _aiCurrentConversationId;
-  String _aiCurrentConversationName = 'Chat AI Tho-Fi';
+  String _aiCurrentConversationName = 'Trợ lý FlashChat';
   List<Map<String, dynamic>> _aiSessions = [];
   bool _isLoadingAiSessions = false;
 
@@ -310,6 +335,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final provider = Provider.of<ChatProvider>(context, listen: false);
       _boundProvider = provider;
+      provider.addListener(_switchComposer);
+      _switchComposer();
       provider.setChatVisible(!kIsWeb || html.document.hidden != true);
       provider.fetchConversations();
       provider.onNewMessageReceived = _scrollToBottomIfNearBottom;
@@ -456,6 +483,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
 
   void _onTextChanged() {
     final text = _textController.text;
+    final room = _draftRoom;
+    if (!_restoringDraft && room != null) {
+      if (text.trim().isEmpty) {
+        _drafts.remove(room);
+      } else {
+        _drafts[room] = _textController.value.copyWith(composing: TextRange.empty);
+      }
+    }
     if (text == _lastTypingText) return;
     _lastTypingText = text;
     final typing = text.trim().isNotEmpty;
@@ -466,6 +501,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
 
     final provider = Provider.of<ChatProvider>(context, listen: false);
 
+    if (_restoringDraft) return;
     if (typing) {
       final now = DateTime.now();
       if (_lastTypingEmission == null ||
@@ -572,6 +608,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
     _pushIntentSub?.cancel();
     _boundProvider?.onNewMessageReceived = null;
     _boundProvider?.onConversationSelected = null;
+    _boundProvider?.removeListener(_switchComposer);
     _boundProvider = null;
     _textController.removeListener(_onTextChanged);
     _scrollController.removeListener(_onScroll);
@@ -1441,7 +1478,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
               }
             }
           } else {
-            _aiMessages.add({'sender': 'ai', 'content': 'Xin chào! Tôi là Trợ lý AI Chat Tho-Fi. Tôi có thể giúp gì cho bạn hôm nay?'});
+            _aiMessages.add({'sender': 'ai', 'content': 'Xin chào! Tôi là Trợ lý AI FlashChat. Tôi có thể giúp gì cho bạn hôm nay?'});
           }
           _isAiHistoryLoading = false;
         });
@@ -2048,15 +2085,19 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
     final cardBgColor = isDark ? const Color(0xFF1E293B) : const Color(0xFFF2F2F7);
     final borderColor = isDark ? const Color(0xFF334155) : const Color(0x0F000000);
 
-    final filteredList = provider.conversations.where((conv) {
-      if (provider.showUnreadOnly && (conv.unreadCount ?? 0) == 0) return false;
-      if (_searchQuery.isNotEmpty) {
-        return conv.name.toLowerCase().contains(_searchQuery.toLowerCase());
-      }
-      return true;
-    }).toList();
-
-    final totalUnreadCount = provider.conversations.fold<int>(0, (sum, conv) => sum + (conv.unreadCount ?? 0));
+    final matches = _searchQuery.isEmpty ? null : _searchIndex.matcher(_searchQuery);
+    final all = provider.conversations;
+    final filtering = _draftOnly || provider.showUnreadOnly || matches != null;
+    final filteredList = filtering ? <ConversationModel>[] : all;
+    var totalUnreadCount = 0;
+    for (final conv in all) {
+      totalUnreadCount += conv.unreadCount;
+      if (!filtering) continue;
+      if (_draftOnly && !_drafts.containsKey(conv.id)) continue;
+      if (!_draftOnly && provider.showUnreadOnly && conv.unreadCount == 0) continue;
+      if (matches != null && !matches(conv.name)) continue;
+      filteredList.add(conv);
+    }
 
     return Container(
       color: bgColor,
@@ -2075,19 +2116,22 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13))),
               icon: const Icon(Icons.edit_square, size: 21)),
           ]),
-          TabSearch(controller: _searchController, hint: 'Tìm cuộc trò chuyện',
+          TabSearch(controller: _searchController, hint: 'Tìm tên có dấu hoặc không dấu',
             onChanged: (value) => setState(() => _searchQuery = value.trim())),
           Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 10), child: Row(children: [
-            for (final unreadOnly in [false, true]) Expanded(child: Padding(
-              padding: EdgeInsets.only(right: unreadOnly ? 0 : 8),
+            for (final section in [0, 1, 2]) Expanded(child: Padding(
+              padding: EdgeInsets.only(right: section == 2 ? 0 : 6),
               child: TextButton(
-                onPressed: () => provider.setShowUnreadOnly(unreadOnly),
+                onPressed: () {
+                  setState(() => _draftOnly = section == 2);
+                  provider.setShowUnreadOnly(section == 1);
+                },
                 style: TextButton.styleFrom(minimumSize: const Size(0, 44),
-                  backgroundColor: provider.showUnreadOnly == unreadOnly ? const Color(0xFF0068FF) : cardBgColor,
-                  foregroundColor: provider.showUnreadOnly == unreadOnly ? Colors.white : subTextColor,
+                  backgroundColor: (_draftOnly ? 2 : provider.showUnreadOnly ? 1 : 0) == section ? const Color(0xFF0068FF) : cardBgColor,
+                  foregroundColor: (_draftOnly ? 2 : provider.showUnreadOnly ? 1 : 0) == section ? Colors.white : subTextColor,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13))),
-                child: Text(unreadOnly && totalUnreadCount > 0 ? 'Chưa đọc ($totalUnreadCount)' : unreadOnly ? 'Chưa đọc' : 'Tất cả',
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                child: FittedBox(fit: BoxFit.scaleDown, child: Text(section == 2 ? 'Nháp' : section == 0 ? 'Tất cả' : totalUnreadCount > 0 ? 'Chưa đọc ($totalUnreadCount)' : 'Chưa đọc',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
               ),
             )),
           ])),
@@ -2116,7 +2160,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                                     ),
                                     const SizedBox(height: 12),
                                     Text(
-                                      'Không có cuộc trò chuyện nào',
+                                      _draftOnly ? 'Chưa có tin nhắn nháp' : 'Không có cuộc trò chuyện nào',
                                       style: TextStyle(color: subTextColor, fontSize: 14),
                                     ),
                                     const SizedBox(height: 12),
@@ -2235,11 +2279,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                                         ),
                                         const SizedBox(height: 4),
                                         Text(
-                                          _formatLastMessageText(conv.lastMessage),
+                                          _drafts.containsKey(conv.id) ? 'Nháp: ${_drafts[conv.id]!.text}' : _formatLastMessageText(conv.lastMessage),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: AppTypography.supporting.copyWith(
-                                            color: hasUnread ? (isDark ? Colors.white : const Color(0xFF3C3C43)) : subTextColor,
+                                            color: _drafts.containsKey(conv.id) ? const Color(0xFFE46D35) : hasUnread ? (isDark ? Colors.white : const Color(0xFF3C3C43)) : subTextColor,
                                           ),
                                         ),
                                       ],
@@ -4355,7 +4399,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                       // Hiển thị gợi ý câu hỏi khi đoạn chat mới chỉ có câu chào mở đầu
                       if (index == 0 && _aiMessages.length == 1 && !isUser) {
                         final suggestions = [
-                          '💡 Giới thiệu về ứng dụng Chat Tho-Fi',
+                          '💡 Giới thiệu về ứng dụng FlashChat',
                           '💻 Viết một hàm JavaScript kiểm tra chuỗi đối xứng',
                           '🚀 Lộ trình học lập trình Web hiệu quả',
                           '📝 Cách tối ưu hiệu năng cơ sở dữ liệu PostgreSQL',
