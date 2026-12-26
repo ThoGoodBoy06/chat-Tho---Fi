@@ -167,7 +167,7 @@ pub async fn receipt(a: &App, io: &SocketIo, user: &str, v: &Value, read: bool) 
     let ids = recipients(a, &room, user).await?;
     sqlx::query(
         r#"UPDATE "Messages" SET "isRead"=coalesce("isRead",false) OR $4,"isDelivered"=true
- WHERE "conversationId"=$1 AND "senderId"<>$2 AND ($3 IS NULL OR id=$3)"#,
+ WHERE "conversationId"=$1 AND "senderId"<>$2 AND ($3 IS NULL OR id=$3) AND (NOT coalesce("isDelivered",false) OR ($4 AND NOT coalesce("isRead",false)))"#,
     )
     .bind(&room)
     .bind(user)
@@ -179,7 +179,7 @@ pub async fn receipt(a: &App, io: &SocketIo, user: &str, v: &Value, read: bool) 
     .map_err(db)?;
     let mut data = json!({"conversationId":room,"messageId":message,"readBy":user,"userId":user,"readAt":sqlx_time()});
     if read {
-        if let Some((id,ts))=sqlx::query_as::<_,(String,Value)>(r#"SELECT id,to_jsonb("createdAt" AT TIME ZONE 'UTC') FROM "Messages" WHERE "conversationId"=$1 AND "senderId"<>$2 AND ($3 IS NULL OR id=$3) ORDER BY "createdAt" DESC LIMIT 1"#).bind(&room).bind(user).bind(message).persistent(false).fetch_optional(&a.pool).await.map_err(db)?{data["lastReadMessageId"]=json!(id);data["lastReadCreatedAt"]=ts;}
+        if let Some((id,ts))=sqlx::query_as::<_,(String,Value)>(r#"SELECT id,to_jsonb("createdAt" AT TIME ZONE 'UTC') FROM "Messages" WHERE "conversationId"=$1 AND "senderId"<>$2 AND "isRead" AND ($3 IS NULL OR id=$3) ORDER BY "createdAt" DESC,id DESC LIMIT 1"#).bind(&room).bind(user).bind(message).persistent(false).fetch_optional(&a.pool).await.map_err(db)?{data["lastReadMessageId"]=json!(id);data["lastReadCreatedAt"]=ts;}
         let expiring=sqlx::query_as::<_,(String,i32)>(r#"UPDATE "Messages" SET "expiresAt"=now()+"selfDestructDuration"*interval '1 second' WHERE "conversationId"=$1 AND "senderId"<>$2 AND "isRead" AND "expiresAt" IS NULL AND "selfDestructDuration">0 RETURNING id,"selfDestructDuration""#).bind(&room).bind(user).persistent(false).fetch_all(&a.pool).await.map_err(db)?;
         for (id, delay) in expiring {
             let events = io.clone();

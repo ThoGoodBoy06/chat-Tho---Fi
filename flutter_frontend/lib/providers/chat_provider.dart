@@ -162,11 +162,21 @@ class ChatProvider extends ChangeNotifier {
     return message.copyWith(isRead: read, isDelivered: delivered);
   }
 
+  final _latestReaders = <String, Map<String,String>>{};
+  final _recentReads = <String,DateTime>{};
+  Iterable<String> readersFor(String room, String message) =>
+      (_latestReaders[room] ?? const <String,String>{}).entries
+          .where((entry) => entry.value == message).map((entry) => entry.key);
+  bool animateRead(String message) {
+    final at = _recentReads[message];
+    return at != null && DateTime.now().difference(at).inMilliseconds < 500;
+  }
+
   void applyReadReceipt(Map<String, dynamic> data) {
     final conversationId = data['conversationId']?.toString();
     final reader = data['readBy']?.toString();
     if (conversationId == null || reader == null || reader == currentUser?.id) return;
-    final lastId = data['lastReadMessageId']?.toString();
+    final lastId = (data['lastReadMessageId'] ?? data['messageId'])?.toString();
     final through = DateTime.tryParse(data['lastReadCreatedAt']?.toString() ?? '');
     if (through != null && (_readThrough[conversationId] == null || through.isAfter(_readThrough[conversationId]!))) {
       _readThrough[conversationId] = through;
@@ -177,6 +187,16 @@ class ChatProvider extends ChangeNotifier {
         (_messagesCache[conversationId] ?? <MessageModel>[]);
     final boundary = list.indexWhere((message) => message.id == lastId);
     var changed = false;
+    if (lastId != null && boundary >= 0 && list[boundary].senderId == currentUser?.id) {
+      final readers = _latestReaders.putIfAbsent(conversationId, () => {});
+      final previous = readers[reader];
+      if (previous != lastId && list.indexWhere((m) => m.id == previous) < boundary) {
+        readers[reader] = lastId;
+        _recentReads.removeWhere((_, time) => DateTime.now().difference(time).inSeconds > 1);
+        _recentReads[lastId] = DateTime.now();
+        changed = true;
+      }
+    }
     for (var i = 0; i < list.length; i++) {
       if (i <= boundary && list[i].senderId == currentUser?.id) ids.add(list[i].id);
       final updated = _withReadReceipt(list[i]);
@@ -188,7 +208,7 @@ class ChatProvider extends ChangeNotifier {
     while (ids.length > 100) { ids.remove(ids.first); }
     while (_readMessageIds.length > 12) {
       final oldest = _readMessageIds.keys.first;
-      _readMessageIds.remove(oldest); _readThrough.remove(oldest);
+      _latestReaders.remove(oldest); _readMessageIds.remove(oldest); _readThrough.remove(oldest);
     }
     if (changed) {
       _cacheMessageChanges(conversationId, list);
@@ -487,13 +507,15 @@ class ChatProvider extends ChangeNotifier {
             newMsg.type != 'system' && data['_isSocketRelay'] != true) {
           onIncomingPreview?.call(newMsg, data);
         }
+        if (data['_isSocketRelay'] == true) return;
         SocketService.playReceiveSound();
-        SocketService.emitMarkAsDelivered(newMsg.id,
-            conversationId: newMsg.conversationId);
         if (_chatVisible && selectedConversation != null &&
             selectedConversation!.id == newMsg.conversationId &&
             currentUser != null) {
           SocketService.emitMarkAsRead(newMsg.id,
+              conversationId: newMsg.conversationId);
+        } else {
+          SocketService.emitMarkAsDelivered(newMsg.id,
               conversationId: newMsg.conversationId);
         }
       }
@@ -997,12 +1019,8 @@ class ChatProvider extends ChangeNotifier {
     }
 
     // Dọn dẹp sạch sẽ bất kỳ tin nhắn tạm/optimistic nào trùng khớp với tin nhắn thực vừa nhận
-    if (!msg.id.startsWith('optimistic-') && !msg.id.startsWith('rt-')) {
-      _messages.removeWhere((m) =>
-          m.id != msg.id &&
-          (m.id.startsWith('optimistic-') || m.id.startsWith('rt-')) &&
-          ((msg.clientTempId != null && msg.clientTempId!.isNotEmpty && (m.id == msg.clientTempId || m.clientTempId == msg.clientTempId)) ||
-           (m.senderId == msg.senderId && (m.content == msg.content || (m.type == msg.type && m.type != 'text')))));
+    if (msg.clientTempId?.isNotEmpty == true && msg.id != msg.clientTempId) {
+      _messages.removeWhere((m) => m.id == msg.clientTempId && m.senderId == msg.senderId);
     }
 
     _cacheMessageChanges(selectedConversation!.id, _messages);
@@ -1034,6 +1052,8 @@ class ChatProvider extends ChangeNotifier {
     _messageRequests.clear();
     _readMessageIds.clear();
     _readThrough.clear();
+    _latestReaders.clear();
+    _recentReads.clear();
     _preloadFuture = null;
     _messageCacheTimers.values.forEach((timer) => timer.cancel());
     _messageCacheTimers.clear();
@@ -1301,7 +1321,7 @@ class ChatProvider extends ChangeNotifier {
       if (_disposed || session != _sessionRevision) return;
       final cached = _messagesCache[conv.id];
       if (cached != null && cached.isNotEmpty) {
-        _warmMessageImages(cached, maxImages: selectedConversation?.id == conv.id ? 6 : 1);
+        _warmMessageImages(cached, maxImages: selectedConversation?.id == conv.id ? 2 : 1);
         continue;
       }
       try {
@@ -1310,7 +1330,7 @@ class ChatProvider extends ChangeNotifier {
         final fetched = _decodeMessages(res)..sort(_compareMessages);
         if (fetched.isNotEmpty) {
           _cacheMessages(conv.id, fetched);
-          _warmMessageImages(fetched, maxImages: selectedConversation?.id == conv.id ? 6 : 1);
+          _warmMessageImages(fetched, maxImages: selectedConversation?.id == conv.id ? 2 : 1);
           if (selectedConversation?.id == conv.id && _messages.isEmpty) {
             _replaceMessages(List.from(fetched));
             isLoadingMessages = false;
@@ -1339,6 +1359,7 @@ class ChatProvider extends ChangeNotifier {
       if (msg.type != 'image' && (url == null || url.isEmpty)) continue;
       if (content.startsWith('http') || content.startsWith('/')) url = content;
       if (url == null || url.isEmpty) continue;
+      if (ApiService.isChatMedia(ApiService.formatImageUrl(url))) continue;
       final thumbUrl =
           ApiService.formatThumbnailUrl(ApiService.formatImageUrl(url), width: 450);
       if (thumbUrl.isEmpty || !_warmedImageUrls.add(thumbUrl)) continue;
@@ -1394,10 +1415,13 @@ class ChatProvider extends ChangeNotifier {
     final revision = ++_messageLoadRevision;
     final session = _sessionRevision;
     selectedConversation = conv;
-    pinnedMessages = [];
-    fetchPinnedMessages(conv.id);
-    loadStarredMessages(conv.id);
-    closeSearch();
+    if (!isSameConversation) {
+      pinnedMessages = [];
+      starredMessageIds = {};
+      fetchPinnedMessages(conv.id);
+      loadStarredMessages(conv.id);
+    }
+    if (isSearching || searchQuery.isNotEmpty) closeSearch();
     final nextTyping = typingUsers.containsKey(conv.id);
     final selectionChanged = !isSameConversation ||
         isPartnerTyping != nextTyping ||
@@ -1563,8 +1587,7 @@ class ChatProvider extends ChangeNotifier {
                   ?[message.content];
           final acknowledged = temporary && (
               (matchingTimes != null && _hasNearbyTimestamp(matchingTimes, message.createdAt, 30)) ||
-              cleanFetched.any((m) => (m.clientTempId != null && (m.clientTempId == message.id || m.clientTempId == message.clientTempId))) ||
-              DateTime.now().difference(message.createdAt).inSeconds > 60
+              cleanFetched.any((m) => (m.clientTempId != null && (m.clientTempId == message.id || m.clientTempId == message.clientTempId)))
           );
           if (!acknowledged) merged[message.id] = message;
         }
@@ -1634,14 +1657,12 @@ class ChatProvider extends ChangeNotifier {
     final replyId = replyingToMessage?.id;
     replyingToMessage = null;
 
-    // Optimistic UI message (Hiển thị tức thì "Đã nhận" 0ms khi mạng bình thường)
-    final hasNetwork = NetworkStatus.online.value;
     final optId = 'optimistic-${DateTime.now().microsecondsSinceEpoch}';
     final optMsg = MessageModel(
       id: optId,
       clientTempId: optId,
-      status: hasNetwork ? 'sent' : 'sending',
-      isDelivered: hasNetwork,
+      status: 'sending',
+      isDelivered: false,
       conversationId: conversation.id,
       senderId: currentUser?.id,
       content: text,
@@ -1655,23 +1676,6 @@ class ChatProvider extends ChangeNotifier {
     _updateLastMessageInConversation(optMsg, notify: false);
     notifyListeners();
     onNewMessageReceived?.call();
-
-    // Nếu mạng chậm/treo quá 6s thì tự động xoay để báo hiệu người dùng mạng có vấn đề
-    Timer? slowNetworkTimer;
-    if (hasNetwork) {
-      slowNetworkTimer = Timer(const Duration(seconds: 6), () {
-        if (_disposed || session != _sessionRevision) return;
-        final targetMessages = selectedConversation?.id == conversation.id
-            ? _messages
-            : (_messagesCache[conversation.id] ?? <MessageModel>[]);
-        final idx = targetMessages.indexWhere((m) => m.id == optId);
-        if (idx != -1 && targetMessages[idx].status != 'error') {
-          targetMessages[idx] = targetMessages[idx].copyWith(status: 'sending', isDelivered: false);
-          _cacheMessageChanges(conversation.id, targetMessages);
-          notifyListeners();
-        }
-      });
-    }
 
     // Relay immediately over the established socket while REST persists it.
     if (SocketService.socket != null && SocketService.socket!.connected) {
@@ -1696,7 +1700,6 @@ class ChatProvider extends ChangeNotifier {
         replyMessageId: replyId,
         clientTempId: optId,
       );
-      slowNetworkTimer?.cancel();
       if (_disposed || session != _sessionRevision) return;
       final msgData = res['data'] ?? (res['success'] == true ? res : null);
       if (msgData is Map) {
@@ -1731,7 +1734,6 @@ class ChatProvider extends ChangeNotifier {
         }
       }
     } catch (e) {
-      slowNetworkTimer?.cancel();
       debugPrint('Error sending message: $e');
       if (_disposed || session != _sessionRevision) return;
       final targetMessages = selectedConversation?.id == conversation.id
@@ -2056,6 +2058,8 @@ class ChatProvider extends ChangeNotifier {
   Future<void> fetchPinnedMessages(String conversationId) async {
     try {
       final rawList = await ApiService.getPinnedMessages(conversationId);
+      if (_disposed || selectedConversation?.id != conversationId) return;
+      if (rawList.isEmpty && pinnedMessages.isEmpty && !_messages.any((m) => m.isPinned)) return;
       pinnedMessages = rawList.map((item) => MessageModel.fromJson(item)).toList();
       final pinnedIds = pinnedMessages.map((m) => m.id).toSet();
       for (int i = 0; i < _messages.length; i++) {
@@ -2171,6 +2175,7 @@ class ChatProvider extends ChangeNotifier {
     try {
       final prefs = _sharedPreferences ?? await SharedPreferences.getInstance();
       _sharedPreferences = prefs;
+      if (_disposed || selectedConversation?.id != conversationId) return;
       final raw = prefs.getStringList('starred_$conversationId');
       if (raw != null) {
         starredMessageIds = raw.toSet();

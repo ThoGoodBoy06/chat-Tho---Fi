@@ -522,7 +522,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
   bool _olderLoadScheduled = false;
 
   bool _onHistoryScroll(ScrollNotification notification) {
-    if (notification.depth != 0 || notification.metrics.extentAfter > 160) {
+    if (notification.depth != 0 || notification.metrics.extentAfter > 480) {
       return false;
     }
     final towardOlder = switch (notification) {
@@ -1238,7 +1238,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                                       ),
                                     ],
                                   ),
-                                  child: Column(
+                                  child: Material(type: MaterialType.transparency, child: Column(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       ListTile(
@@ -1391,7 +1391,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                                         ),
                                       ],
                                     ],
-                                  ),
+                                  )),
                                 ),
                               ),
                             ],
@@ -2129,6 +2129,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
   }
 
   ScrollPhysics _getAdaptiveScrollPhysics(BuildContext context) {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return const ClampingScrollPhysics(parent: AlwaysScrollableScrollPhysics());
+    }
     return const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics());
   }
 
@@ -2786,72 +2789,38 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
       }
     }
 
-    // 2. Trạng thái ĐÃ XEM: Hiển thị Avatar rơi từ GIỮA MÀN HÌNH xuống có VẬT LÝ BOUNCE
-    String? partnerAvatar = conv?.avatar;
-    String? partnerUserId = conv?.targetUserId;
-    if (conv != null && conv.members.isNotEmpty) {
-      final partner = conv.members.firstWhere(
-        (m) => m.id != msg.senderId,
-        orElse: () => conv.members.first,
-      );
-      partnerUserId ??= partner.id;
-      if (partnerAvatar == null || partnerAvatar.isEmpty) {
-        partnerAvatar = partner.avatar;
-      }
+    if (conv == null) return const SizedBox.shrink();
+    final provider = context.read<ChatProvider>();
+    final readers = provider.readersFor(conv.id,msg.id).toSet();
+    final members = conv.members.where((m) => m.id != msg.senderId &&
+      (!conv.isGroup || readers.contains(m.id))).toList();
+    if (conv.isGroup && members.isEmpty) {
+      return Semantics(label: 'Đã xem', child: Icon(Icons.done_all, size: 15, color: Color(0xff3478f6)));
     }
-    if ((partnerAvatar == null || partnerAvatar.isEmpty) && partnerUserId != null && partnerUserId.isNotEmpty) {
-      partnerAvatar = '/api/users/$partnerUserId/avatar';
-    }
-
-    Widget avatarWidget;
-    if (partnerAvatar != null && partnerAvatar.isNotEmpty) {
-      final fullUrl = partnerAvatar.startsWith('http')
-          ? partnerAvatar
-          : '${ApiService.baseUrl.replaceAll('/api', '')}$partnerAvatar';
-      avatarWidget = Container(
-        margin: const EdgeInsets.only(top: 3, right: 2),
-        width: 16,
-        height: 16,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.15),
-              blurRadius: 3,
-              offset: const Offset(0, 1),
-            ),
-          ],
-        ),
-        child: AppAvatar(
-          radius: 8,
-          foregroundImage: resizeAvatar(NetworkImage(fullUrl), size: 32),
-          onForegroundImageError: (_, __) {},
-          backgroundColor: const Color(0xFFE4E6EB),
-          child: Text(conv?.name.isNotEmpty == true ? conv!.name[0].toUpperCase() : 'U',
-              style: const TextStyle(fontSize: 8)),
-        ),
-      );
-    } else {
-      final initial = (conv?.name != null && conv!.name.isNotEmpty) ? conv.name[0].toUpperCase() : 'U';
-      avatarWidget = Container(
-        margin: const EdgeInsets.only(top: 3, right: 2),
-        width: 16,
-        height: 16,
-        child: AppAvatar(
-          radius: 8,
-          backgroundColor: const Color(0xFF0068FF),
-          child: Text(
-            initial,
-            style: const TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Colors.white),
-          ),
-        ),
-      );
-    }
-
+    final labels = members.isEmpty ? [conv.name] : members.map((m) => m.fullName).toList();
+    final animate = provider.animateRead(msg.id) && !MediaQuery.disableAnimationsOf(context);
     return Semantics(
-      key: ValueKey('read_avatar_' + msg.id),
-      label: 'Đã xem',
-      child: avatarWidget,
+      label: 'Đã xem · ' + labels.join(', '),
+      child: TweenAnimationBuilder<double>(
+        key: ValueKey('read_avatar_' + msg.id),
+        duration: const Duration(milliseconds: 340),
+        curve: Curves.easeOutBack,
+        tween: Tween(begin: animate ? 0.0 : 1.0,end: 1.0),
+        builder: (_, t, child) => Transform.translate(offset: Offset(0, (t-1)*26),
+          child: Transform.scale(scale: .74 + t*.26,child: child)),
+        child: Row(mainAxisSize: MainAxisSize.min,children: [
+          for (int i = 0; i < labels.length && i < 4; i++)
+            Padding(padding: const EdgeInsets.only(top: 2,left: 2),child: AppAvatar(
+              radius: 9,
+              foregroundImage: _partnerAvatarProvider(members.isEmpty ? conv.avatar :
+                (members[i].avatar ?? '/api/users/' + members[i].id + '/avatar'),size: 36),
+              backgroundColor: const Color(0xff3767da),
+              child: Text(labels[i].isEmpty ? '?' : labels[i].characters.first.toUpperCase(),
+                style: const TextStyle(fontSize: 10,fontWeight: FontWeight.w600,color: Colors.white)),
+            )),
+          if (labels.length > 4) Text('+' + (labels.length - 4).toString(),style: const TextStyle(fontSize: 10)),
+        ]),
+      ),
     );
   }
 
@@ -5996,6 +5965,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
           ),
         );
       } else if (imageUrl != null && imageUrl.isNotEmpty) {
+        final original = imageUrl;
+        if (ApiService.isChatMedia(original)) {
+          imgWidget = _PrivatePhoto(key: ValueKey(original), url: original);
+        } else {
         final thumbUrl = ApiService.formatThumbnailUrl(imageUrl, width: 450);
         imgWidget = Image.network(
           thumbUrl,
@@ -6006,18 +5979,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
             if (wasSynchronouslyLoaded || frame != null) return child;
             return const SkeletonBox(width: 240, height: 180, borderRadius: 16);
           },
-          errorBuilder: (_, __, ___) => Container(
-            padding: const EdgeInsets.all(12),
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.broken_image, color: Colors.grey),
-                SizedBox(width: 6),
-                Text('Ảnh lỗi'),
-              ],
-            ),
-          ),
+          errorBuilder: (_, __, ___) => Image.network(original, fit: BoxFit.cover,
+            filterQuality: FilterQuality.low,
+            errorBuilder: (_, __, ___) => const Center(child: Icon(Icons.broken_image_outlined))),
         );
+        }
       } else {
         imgWidget = const Padding(
           padding: EdgeInsets.all(8.0),
@@ -6081,7 +6047,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
         onTap: () {
           if (isSending) return;
           final targetMediaUrl = imageUrl ?? (content.startsWith('data:image') ? content : '');
-          if (kIsWeb && targetMediaUrl.isNotEmpty) {
+          if (kIsWeb && targetMediaUrl.isNotEmpty && !ApiService.isChatMedia(targetMediaUrl)) {
             try {
               callWebFunction('openImageModal', [targetMediaUrl]);
               return;
@@ -6102,7 +6068,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (targetMediaUrl.isNotEmpty)
+                        if (targetMediaUrl.isNotEmpty && !ApiService.isChatMedia(targetMediaUrl))
                           IconButton(
                             icon: const Icon(Icons.download_rounded, color: Colors.white, size: 28),
                             tooltip: 'Lưu ảnh vào máy',
@@ -9856,4 +9822,27 @@ class _AiHistoryDrawerWidgetState extends State<_AiHistoryDrawerWidget> {
       ),
     );
   }
+}
+
+class _PrivatePhoto extends StatefulWidget {
+  const _PrivatePhoto({super.key,required this.url});
+  final String url;
+  @override
+  State<_PrivatePhoto> createState() => _PrivatePhotoState();
+}
+
+class _PrivatePhotoState extends State<_PrivatePhoto> {
+  late Future<Uint8List> photo = ApiService.chatImage(widget.url);
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Uint8List>(
+    future: photo,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return Center(child: IconButton(tooltip: 'Tải lại ảnh',icon: const Icon(Icons.refresh),
+          onPressed: () => setState(() { photo = ApiService.chatImage(widget.url); })));
+      }
+      if (!snapshot.hasData) return const SkeletonBox(width: 240,height: 180,borderRadius: 12);
+      return Image.memory(snapshot.data!,fit: BoxFit.cover,filterQuality: FilterQuality.low);
+    },
+  );
 }

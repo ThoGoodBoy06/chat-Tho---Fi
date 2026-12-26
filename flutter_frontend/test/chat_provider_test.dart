@@ -35,6 +35,7 @@ class _ApiHarness {
       return http.Response('{}', 200);
     }
     final path = request.url.path;
+    if (path.endsWith('/pins')) return http.Response('{"data":[]}',200);
     requests[path] = (requests[path] ?? 0) + 1;
     final queue = _pending[path];
     if (queue == null || queue.isEmpty) {
@@ -86,6 +87,32 @@ void main() {
     SocketService.disconnect();
     expect(api.unexpected, isEmpty,
         reason: 'All test HTTP traffic must be mocked.');
+  });
+
+  test('read marker advances once per reader and ignores stale receipts', () {
+    provider.selectedConversation = _conversation('a');
+    provider.messages = [for (final i in [1,2]) MessageModel.fromJson({
+      ..._message('m$i','a',second:i), 'senderId':'alice','isDelivered':true,
+    })];
+    void read(String who, String id) => provider.applyReadReceipt({
+      'conversationId':'a','readBy':who,'lastReadMessageId':id,
+    });
+    read('alice','m2');
+    expect(provider.messages.last.isRead,false);
+    read('bob','m1');
+    read('eve','m1');
+    read('bob','m2');
+    read('bob','m1');
+    expect(provider.readersFor('a','m2'), ['bob']);
+    expect(provider.readersFor('a','m1'), ['eve']);
+    expect(provider.animateRead('m2'),isTrue);
+  });
+
+  test('private media uses only the active API origin', () {
+    final url = ApiService.baseUrl + '/chat/messages/abc-123/media';
+    expect(ApiService.isChatMedia(url),isTrue);
+    expect(ApiService.isChatMedia('https://example.org/api/chat/messages/abc/media'),isFalse);
+    expect(ApiService.isChatMedia(url + '/extra'),isFalse);
   });
 
   test('receipt arriving before send acknowledgement survives the unread acknowledgement', () async {

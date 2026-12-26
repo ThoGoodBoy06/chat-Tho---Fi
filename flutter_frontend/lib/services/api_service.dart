@@ -94,6 +94,23 @@ class ApiService {
     return '$cleanBase$cleanPath';
   }
 
+  static bool isChatMedia(String url) {
+    final uri = Uri.tryParse(url);
+    return uri != null && uri.hasAuthority && uri.scheme == Uri.parse(baseUrl).scheme &&
+      uri.origin == Uri.parse(baseUrl).origin && uri.userInfo.isEmpty &&
+      RegExp(r'^/api/chat/messages/[a-zA-Z0-9_-]+/media$').hasMatch(uri.path);
+  }
+
+  static Future<Uint8List> chatImage(String url) async {
+    if (!isChatMedia(url)) throw ArgumentError('Invalid media path');
+    final response = await _client.get(Uri.parse(url),headers: await _getHeaders())
+      .timeout(const Duration(seconds: 25));
+    if (response.statusCode != 200 || !(response.headers['content-type'] ?? '').startsWith('image/')) {
+      throw http.ClientException('Image unavailable');
+    }
+    return response.bodyBytes;
+  }
+
   static String formatThumbnailUrl(String? url, {int width = 450}) {
     if (url == null || url.trim().isEmpty) return '';
     final trimmed = url.trim();

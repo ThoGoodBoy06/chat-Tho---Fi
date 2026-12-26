@@ -220,6 +220,16 @@ async fn main() {
     let opts = session_options(opts);
     let pool = PgPoolOptions::new()
         .max_connections(4)
+        // Avoid a ping for every query in a burst. Validate idle sockets on reuse.
+        .test_before_acquire(false)
+        .before_acquire(|conn, meta| {
+            Box::pin(async move {
+                if meta.idle_for > Duration::from_secs(10) {
+                    sqlx::Connection::ping(conn).await?;
+                }
+                Ok(true)
+            })
+        })
         .idle_timeout(Duration::from_secs(90))
         .acquire_timeout(Duration::from_secs(8))
         .connect_lazy_with(opts);
