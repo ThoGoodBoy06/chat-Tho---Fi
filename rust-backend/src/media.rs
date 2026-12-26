@@ -288,7 +288,9 @@ async fn stream(a: &App, raw: &str, h: HeaderMap) -> Http {
 
 async fn thumbnail(State(a): State<Arc<App>>, Query(q): Query<Value>) -> Http {
     static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-    let Ok(permit) = SLOTS.try_acquire() else {
+    let Ok(Ok(permit)) =
+        tokio::time::timeout(std::time::Duration::from_secs(8), SLOTS.acquire()).await
+    else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
     let width = account::get(&q, "w")

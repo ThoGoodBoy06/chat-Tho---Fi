@@ -153,6 +153,28 @@ type R<T> = Result<T, StatusCode>;
 fn ok(data: Value) -> Response {
     (StatusCode::OK, Json(data))
 }
+// SQLx can split Parse/Describe and Bind across round trips. Keep the
+// same Postgres session when using Supabase's shared pooler.
+fn session_options(opts: PgConnectOptions) -> PgConnectOptions {
+    if opts.get_host().ends_with(".pooler.supabase.com") && opts.get_port() == 6543 {
+        eprintln!("Using Supabase session pool");
+        opts.port(5432)
+    } else {
+        opts
+    }
+}
+#[test]
+fn pooler_session_port() {
+    for (host, expected) in [
+        ("aws-0-test.pooler.supabase.com", 5432),
+        ("localhost", 6543),
+    ] {
+        assert_eq!(
+            session_options(PgConnectOptions::new().host(host).port(6543)).get_port(),
+            expected
+        );
+    }
+}
 fn db(e: sqlx::Error) -> StatusCode {
     if e.as_database_error()
         .is_some_and(|e| e.is_unique_violation())
@@ -160,7 +182,15 @@ fn db(e: sqlx::Error) -> StatusCode {
         return StatusCode::CONFLICT;
     }
     eprintln!(
-        "PostgreSQL error: {:?}",
+        "PostgreSQL error: {} {:?}",
+        match &e {
+            sqlx::Error::PoolTimedOut => "busy",
+            sqlx::Error::Io(_) => "io",
+            sqlx::Error::Protocol(_) => "protocol",
+            sqlx::Error::Database(_) => "database",
+            sqlx::Error::ColumnDecode { .. } => "decode",
+            _ => "other",
+        },
         e.as_database_error().and_then(|e| e.code())
     );
     StatusCode::SERVICE_UNAVAILABLE
@@ -187,9 +217,11 @@ async fn main() {
     let opts = url
         .parse::<PgConnectOptions>()
         .expect("invalid PostgreSQL configuration");
+    let opts = session_options(opts);
     let pool = PgPoolOptions::new()
         .max_connections(4)
-        .acquire_timeout(Duration::from_secs(4))
+        .idle_timeout(Duration::from_secs(90))
+        .acquire_timeout(Duration::from_secs(8))
         .connect_lazy_with(opts);
     let a = Arc::new(App {
         push: Default::default(),
@@ -229,9 +261,23 @@ async fn main() {
         ))
         .layer(tower_http::compression::CompressionLayer::new().br(false))
         .layer(tower_http::cors::CorsLayer::permissive());
+    let probe = a.pool.clone();
     let native = native.route(
         "/api/health",
-        get(|| async { Json(json!({"status":"ok","engine":"rust","timestamp":sqlx_time()})) }),
+        get(move || async move {
+            let check = sqlx::query_scalar::<_, bool>(
+                r#"SELECT EXISTS(SELECT 1 FROM "Users" WHERE id=$1)"#,
+            )
+            .bind("")
+            .persistent(false)
+            .fetch_one(&probe);
+            match tokio::time::timeout(Duration::from_secs(6), check).await {
+                Ok(Ok(_)) => ok(
+                    json!({"status":"ok","engine":"rust","database":"ok","timestamp":sqlx_time()}),
+                ),
+                _ => error(StatusCode::SERVICE_UNAVAILABLE, "Database unavailable"),
+            }
+        }),
     );
     let app = realtime::mount(
         native
