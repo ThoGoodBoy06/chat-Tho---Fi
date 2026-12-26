@@ -151,6 +151,22 @@ export async function exercise(api,c){
  right.send('mark_as_read',{messageId:msg.id,conversationId:'room'})
  assert.equal((await read).readBy,b.data.id)
  assert.equal((await c.query('SELECT "isRead" FROM "Messages" WHERE id=$1',[msg.id])).rows[0].isRead,true)
+
+ const photo=await api(route,a.token,{type:'image',content:image},201)
+ const root='http://127.0.0.1:39721/api/'
+ const media='chat/messages/'+photo.data.id+'/media'
+ const fetchAs=(path,u)=>fetch(root+path,{headers:{authorization:'Bearer '+u.token}})
+ const foreign=await fetchAs(media,third)
+ assert.ok([403,404].includes(foreign.status))
+ const calls=Array.from({length:36},async(_,i)=>{
+   const path=[media,'users/'+a.data.id+'/avatar',route+'?limit=10'][i%3]
+   const r=await fetchAs(path,b)
+   assert.equal(r.status,200,path)
+   if(i%3===2)assert.ok(JSON.stringify(await r.json()).includes(media))
+   else assert.ok((await r.arrayBuffer()).byteLength>0)
+ })
+ await Promise.all(calls)
+ console.log('PASS 36 concurrent avatars, authenticated media, histories and denied nonmember')
  const url='chat/messages/'+msg.id+'/'
  await api(url+'edit',b.token,{newContent:'forbidden'},403,'PATCH')
  await api(url+'edit',a.token,{newContent:'edited'},200,'PATCH')

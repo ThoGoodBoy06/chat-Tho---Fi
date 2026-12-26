@@ -18,7 +18,9 @@ for (const [file,prefix] of Object.entries({user:'users',admin:'admin',auth:'aut
 original('server.js','')
 original('services/push_probe.service.js','')
 for(const file of fs.readdirSync(path.join(root,'rust-backend/src')).filter(f=>f.endsWith('.rs'))){
- const source=read('rust-backend/src/'+file).replace(/\(\|\|\s*async\s*\{[^\n]*\}\)/g,'(closure)')
+ // Collapse anonymous async handlers before matching chained methods.
+ const source=read('rust-backend/src/'+file)
+   .replace(/\((?:move\s+)?\|\|\s*async\s+(?:move\s+)?\{[ \t]*\r?\n[\s\S]*?^\s*\}\)/gm,'(closure)').replace(/\(\|\|\s*async\s*\{[^\n]*\}\)/g,'(closure)')
  for(const [,url,handlers] of source.matchAll(/\.route\(\s*"([^"]+)"\s*,\s*((?:(?:axum::routing::)?(?:post|get|put|delete|patch)\([^()]*(?:\([^()]*\)[^()]*)*\)\.?)+)/g)){
   const prefix=file.startsWith('admin')||url.startsWith('/notifications/')?'/api/admin':''
   for(const [,method] of handlers.matchAll(/\b(post|get|put|delete|patch)\(/g)){
