@@ -31,6 +31,9 @@ class _NewsTabState extends State<NewsTab> with WidgetsBindingObserver {
   bool _foreground = true;
 
   ScrollPhysics _getAdaptiveScrollPhysics(BuildContext context) {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return const ClampingScrollPhysics(parent: AlwaysScrollableScrollPhysics());
+    }
     return const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics());
   }
 

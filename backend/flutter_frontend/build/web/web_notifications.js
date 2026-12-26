@@ -36,6 +36,9 @@
     if (!response.ok || result.success !== true) {
       throw new Error(result.message || 'Máy chủ chưa đăng ký được thông báo.');
     }
+    if (path === 'fcm-token' && body?.fcmToken) {
+      localStorage.setItem('flutter.registeredPushToken', JSON.stringify(body.fcmToken));
+    }
     return result;
   };
   let firebaseSdkPromise = null;
@@ -102,6 +105,7 @@
             if (data.callId) dispatchIntent({...data,type:'call_ended'});
             return;
           }
+          if (data.type === 'chat' && document.visibilityState === 'visible' && document.hasFocus()) return;
           const notice = payload.notification || {};
           registration.showNotification(notice.title || data.title || 'Tin nhắn mới', {
             body: notice.body || data.body || 'Bạn có tin nhắn mới',
@@ -183,7 +187,7 @@
       const descriptions={scheduled:'Đang chờ gửi. Bạn có thể khóa màn hình hoặc đóng app ngay.',
         sending:'Máy chủ đang gửi thông báo thử.',accepted:'Firebase đã nhận lệnh gửi, nhưng chưa có xác nhận từ bộ nhận nền của thiết bị. Chưa thể kết luận thông báo đã đến.',
         send_failed:'Máy chủ chưa gửi được thông báo tới đăng ký của thiết bị. Hãy làm mới đăng ký rồi thử lại.',
-        worker_received:result.notificationRequested ? 'Bộ nhận nền trên thiết bị đã nhận push và yêu cầu hệ điều hành hiển thị. Nếu không thấy banner/rung, kiểm tra Thông báo, Âm thanh & Cảm ứng và chế độ Tập trung trên iPhone.' : 'Bộ nhận nền đã nhận push nhưng hệ điều hành từ chối yêu cầu hiển thị. Kiểm tra quyền thông báo của Chat Tho-Fi.'};
+        worker_received:result.notificationRequested ? 'Bộ nhận nền trên thiết bị đã nhận push và yêu cầu hệ điều hành hiển thị. Nếu không thấy banner/rung, kiểm tra Thông báo, Âm thanh & Cảm ứng và chế độ Tập trung trên iPhone.' : 'Bộ nhận nền đã nhận push nhưng hệ điều hành từ chối yêu cầu hiển thị. Kiểm tra quyền thông báo của FlashChat.'};
       probeStatus(descriptions[result.phase] || 'Đang kiểm tra thông báo nền.');
       clearTimeout(probeTimer);
       if(['scheduled','sending','accepted'].includes(result.phase)) probeTimer=setTimeout(window.refreshBackgroundPushTest,5000);

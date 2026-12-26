@@ -7,6 +7,40 @@ use axum::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use socketioxide::SocketIo;
+use std::collections::HashMap;
+use std::time::Instant;
+use tokio::sync::RwLock;
+
+const MAX_PHOTO_CACHE: usize = 256;
+const PHOTO_TTL_SECS: u64 = 600;
+const MISSING_TTL_SECS: u64 = 120;
+
+#[derive(Clone)]
+enum CachedEntry {
+    Bytes {
+        kind: &'static str,
+        bytes: Vec<u8>,
+        etag: String,
+    },
+    Redirect(String),
+    Missing,
+}
+
+#[derive(Clone)]
+struct CachedPhoto {
+    entry: CachedEntry,
+    stored_at: Instant,
+}
+
+#[derive(Default)]
+pub struct PhotoCache(RwLock<HashMap<(String, bool), CachedPhoto>>);
+
+impl PhotoCache {
+    pub async fn invalidate(&self, user_id: &str, cover: bool) {
+        self.0.write().await.remove(&(user_id.to_owned(), cover));
+    }
+}
+
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/api/users", get(users))
@@ -28,13 +62,23 @@ async fn users(State(a): A, h: HeaderMap) -> Response {
  Ok(data)=>ok(json!({"success":true,"data":data})),Err(e)=>fail(db(e))
  }
 }
-async fn photo(State(a): A, Path(id): Path<String>) -> Http {
-    image(&a, id, false).await
+async fn photo(
+    State(a): A,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    h: HeaderMap,
+) -> Http {
+    image(&a, id, false, &q, &h).await
 }
-async fn banner(State(a): A, Path(id): Path<String>) -> Http {
-    image(&a, id, true).await
+async fn banner(
+    State(a): A,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+    h: HeaderMap,
+) -> Http {
+    image(&a, id, true, &q, &h).await
 }
-fn picture(raw: &str) -> Option<(&str, Vec<u8>)> {
+fn picture(raw: &str) -> Option<(&'static str, Vec<u8>)> {
     let (mime, data) = if let Some(v) = raw.strip_prefix("data:") {
         v.split_once(";base64,")?
     } else {
@@ -57,35 +101,120 @@ fn picture(raw: &str) -> Option<(&str, Vec<u8>)> {
     }
     Some((ty, bytes))
 }
-async fn image(a: &App, id: String, cover: bool) -> Http {
+fn compute_etag(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("\"{:016x}-{}\"", hash, bytes.len())
+}
+fn cache_control_header(q: &HashMap<String, String>) -> &'static str {
+    let versioned = q
+        .get("v")
+        .map(|v| !v.is_empty() && v != "0")
+        .unwrap_or(false);
+    if versioned {
+        "public, max-age=31536000, immutable"
+    } else {
+        "public, max-age=3600, stale-while-revalidate=604800"
+    }
+}
+fn photo_response(entry: CachedEntry, q: &HashMap<String, String>, h: &HeaderMap) -> Http {
+    match entry {
+        CachedEntry::Redirect(url) => {
+            (StatusCode::TEMPORARY_REDIRECT, [("location", url)]).into_response()
+        }
+        CachedEntry::Bytes { kind, bytes, etag } => {
+            let cc = cache_control_header(q);
+            let client_etag = h
+                .get("if-none-match")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .trim();
+            if client_etag == etag {
+                return (
+                    StatusCode::NOT_MODIFIED,
+                    [("etag", etag.as_str()), ("cache-control", cc)],
+                )
+                    .into_response();
+            }
+            (
+                [
+                    ("content-type", kind),
+                    ("cache-control", cc),
+                    ("etag", etag.as_str()),
+                    ("x-content-type-options", "nosniff"),
+                ],
+                bytes,
+            )
+                .into_response()
+        }
+        CachedEntry::Missing => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+async fn image(
+    a: &App,
+    id: String,
+    cover: bool,
+    q: &HashMap<String, String>,
+    h: &HeaderMap,
+) -> Http {
+    let key = (id.clone(), cover);
+    if let Some(cached) = a.photos.0.read().await.get(&key).cloned() {
+        let ttl = match cached.entry {
+            CachedEntry::Missing => MISSING_TTL_SECS,
+            _ => PHOTO_TTL_SECS,
+        };
+        if cached.stored_at.elapsed().as_secs() < ttl {
+            return photo_response(cached.entry, q, h);
+        }
+    }
     let row = sqlx::query_scalar::<_, Option<String>>(
         r#"SELECT CASE WHEN $2 THEN "coverPhoto" ELSE avatar END FROM "Users" WHERE id=$1"#,
     )
-    .bind(id)
+    .bind(&id)
     .bind(cover)
     .persistent(false)
     .fetch_optional(&a.pool)
     .await;
-    let raw = match row {
+    let entry = match row {
         Err(e) => return fail(db(e)).into_response(),
-        Ok(Some(Some(raw))) => raw,
-        _ => return StatusCode::NOT_FOUND.into_response(),
+        Ok(Some(Some(raw))) if raw.starts_with("https://") && raw.parse::<axum::http::Uri>().is_ok() => {
+            CachedEntry::Redirect(raw)
+        }
+        Ok(Some(Some(raw))) => match picture(&raw) {
+            Some((kind, bytes)) => {
+                let etag = compute_etag(&bytes);
+                CachedEntry::Bytes { kind, bytes, etag }
+            }
+            None => CachedEntry::Missing,
+        },
+        _ => CachedEntry::Missing,
     };
-    if raw.starts_with("https://") && raw.parse::<axum::http::Uri>().is_ok() {
-        return (StatusCode::TEMPORARY_REDIRECT, [("location", raw)]).into_response();
+    {
+        let mut map = a.photos.0.write().await;
+        if map.len() >= MAX_PHOTO_CACHE {
+            map.retain(|_, v| v.stored_at.elapsed().as_secs() < PHOTO_TTL_SECS);
+            if map.len() >= MAX_PHOTO_CACHE {
+                if let Some(oldest_key) = map
+                    .iter()
+                    .min_by_key(|(_, v)| v.stored_at)
+                    .map(|(k, _)| k.clone())
+                {
+                    map.remove(&oldest_key);
+                }
+            }
+        }
+        map.insert(
+            key,
+            CachedPhoto {
+                entry: entry.clone(),
+                stored_at: Instant::now(),
+            },
+        );
     }
-    if let Some((kind, bytes)) = picture(&raw) {
-        return (
-            [
-                ("content-type", kind),
-                ("cache-control", "public, max-age=300"),
-                ("x-content-type-options", "nosniff"),
-            ],
-            bytes,
-        )
-            .into_response();
-    }
-    StatusCode::NOT_FOUND.into_response()
+    photo_response(entry, q, h)
 }
 macro_rules! edit {
     ($name:ident) => {
@@ -125,6 +254,11 @@ async fn update(a: &App, h: HeaderMap, io: SocketIo, v: Value, mode: &str) -> R<
  "coverPhoto"=CASE WHEN $2='cover' THEN $6 ELSE "coverPhoto" END
  WHERE id=$1 RETURNING json_build_object('id',id,'fullName',"fullName",'username',username,'bio',bio)"#)
  .bind(&me).bind(mode).bind(v["fullName"].as_str()).bind(v.get("bio").is_some()).bind(v["bio"].as_str()).bind(source).persistent(false).fetch_one(&a.pool).await.map_err(db)?;
+    if mode == "avatar" {
+        a.photos.invalidate(&me, false).await;
+    } else if mode == "cover" {
+        a.photos.invalidate(&me, true).await;
+    }
     let ts = chrono::Utc::now().timestamp_millis();
     row["avatar"] = json!(format!("/api/users/{me}/avatar?v={ts}"));
     row["coverPhoto"] = json!(format!("/api/users/{me}/cover?v={ts}"));
@@ -216,3 +350,40 @@ async fn unregister(State(a): State<Arc<App>>, h: HeaderMap, Json(v): Json<Value
     };
     fut.await.unwrap_or_else(fail)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn etag_and_cache_control_handle_versioned_and_304() {
+        let png = b"\x89PNG\r\n\x1a\nhello";
+        let etag = compute_etag(png);
+        assert_eq!(etag, compute_etag(png));
+        assert_ne!(etag, compute_etag(b"\x89PNG\r\n\x1a\nworld"));
+
+        let mut versioned = HashMap::new();
+        versioned.insert("v".to_string(), "1735200000000".to_string());
+        assert_eq!(
+            cache_control_header(&versioned),
+            "public, max-age=31536000, immutable"
+        );
+
+        let empty = HashMap::new();
+        assert_eq!(
+            cache_control_header(&empty),
+            "public, max-age=3600, stale-while-revalidate=604800"
+        );
+
+        let entry = CachedEntry::Bytes {
+            kind: "image/png",
+            bytes: png.to_vec(),
+            etag: etag.clone(),
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert("if-none-match", etag.parse().unwrap());
+        let resp = photo_response(entry, &versioned, &headers);
+        assert_eq!(resp.status(), StatusCode::NOT_MODIFIED);
+    }
+}
+

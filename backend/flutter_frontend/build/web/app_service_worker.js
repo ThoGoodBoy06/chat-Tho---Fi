@@ -1,10 +1,12 @@
 'use strict';
 
 // Filled from release content, so a changed bundle always gets a fresh cache.
-const CACHE_NAME = 'chat-thofi-assets-a22b5dd4d0551b81';
+const CACHE_NAME = 'chat-thofi-assets-a68cf1d64459d63f';
 const APP_SHELL = [
   '/index.html',
   '/manifest.json',
+  '/flash_search.js',
+  '/flash_search.wasm',
   '/tho_fi_logo_web.webp',
   '/main.dart.js',
   '/flutter_bootstrap.js',
@@ -65,11 +67,30 @@ function isAppAsset(path) {
   return path.startsWith('/assets/') ||
     path.startsWith('/canvaskit/') ||
     path.endsWith('.wasm') ||
-    path === '/app_fonts.css' ||
+    path === '/flash_search.js' || path === '/app_fonts.css' ||
     path === '/manifest.json' ||
     /^\/(main\.dart\.js|flutter(?:_bootstrap)?\.js|webrtc_audio_helper\.js|web_notifications\.js)$/.test(path) ||
     /^\/(?:icon[^/]*|favicon|apple-touch-icon|tho_fi_logo(?:_transparent|_web)?)\.(?:png|jpg|jpeg|svg|webp|ico)$/.test(path) ||
     /^\/(?:ringtone|tuttut|amthanhtinnhan|amthanhtat)\.mp3$/.test(path);
+}
+
+const AVATAR_CACHE_NAME = 'chat-thofi-avatars-v1';
+const MAX_CACHED_AVATARS = 150;
+
+function isAvatarOrCover(url) {
+  const isKnownOrigin = url.origin === self.location.origin ||
+    url.hostname === 'chat-tho-fi-vn-9s8u.onrender.com';
+  return isKnownOrigin && /^\/api\/users\/[^/]+\/(?:avatar|cover)$/.test(url.pathname);
+}
+
+async function trimAvatarCache(cache) {
+  try {
+    const keys = await cache.keys();
+    if (keys.length > MAX_CACHED_AVATARS) {
+      const excess = keys.length - MAX_CACHED_AVATARS;
+      for (let i = 0; i < excess; i++) await cache.delete(keys[i]);
+    }
+  } catch (_) {}
 }
 
 function isCacheableExternal(url) {
@@ -86,6 +107,27 @@ self.addEventListener('fetch', event => {
 
   // Private uploads, API, media proxies, push workers and range requests remain under browser control.
   if (request.method !== 'GET' || request.headers.has('range')) return;
+
+  // Stale-While-Revalidate cache for user avatars/covers so startup paints photos instantly.
+  if (isAvatarOrCover(url)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(AVATAR_CACHE_NAME);
+      const cached = await cache.match(request);
+      const revalidate = fetch(request).then(async response => {
+        if (response.ok) {
+          await cache.put(request, response.clone());
+          trimAvatarCache(cache);
+        }
+        return response;
+      }).catch(() => null);
+      if (cached) {
+        event.waitUntil(revalidate);
+        return cached;
+      }
+      return (await revalidate) || Response.error();
+    })());
+    return;
+  }
 
   // External core assets: Google Fonts, remote CanvasKit, CDN libraries
   if (url.origin !== self.location.origin) {
@@ -109,23 +151,24 @@ self.addEventListener('fetch', event => {
 
   // Navigation requests: index.html
   if (request.mode === 'navigate' && (url.pathname === '/' || url.pathname === '/index.html')) {
+    const cache = caches.open(CACHE_NAME);
+    const saved = cache.then(c => c.match('/index.html')).catch(() => null);
+    const network = fetch(request, {cache: 'no-cache'}).catch(() => null);
+    event.waitUntil(network.then(async response => {
+      if (response?.ok) { const copy = response.clone(); await (await cache).put('/index.html', copy); }
+    }).catch(() => {}));
     event.respondWith((async () => {
-      const cache = await caches.open(CACHE_NAME);
-      try {
-        const response = await fetch(request, {cache: 'no-cache'});
-        if (response.ok) await cache.put('/index.html', response.clone());
-        return response;
-      } catch (_) {
-        return (await cache.match('/index.html')) || Response.error();
-      }
+      const fallback = saved.then(page => page && new Promise(resolve => setTimeout(() => resolve(page), 400)));
+      const first = await Promise.race([network, fallback]);
+      if (first?.ok) return first;
+      return (await saved) || (await network) || Response.error();
     })());
     return;
   }
-
   if (!isAppAsset(url.pathname)) return;
 
   // Cache-First strategy for core assets: CanvasKit wasm/js, localized fonts, app icons, JS bundles
-  // Guarantees second-load startup is instantaneous (< 50ms) even offline or on flaky mobile data.
+  if (url.searchParams.has('v') && url.searchParams.get('v') !== 'a68cf1d64459d63f') return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
     const cached = (await cache.match(url.pathname)) || (await cache.match(request, {ignoreSearch: true}));

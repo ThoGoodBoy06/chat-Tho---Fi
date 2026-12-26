@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
+import '../utils/avatar_cache.dart';
 import 'app_avatar.dart';
 import 'skeleton_box.dart';
 import 'tab_design.dart';
@@ -50,6 +51,9 @@ class ContactsWorkspace extends StatelessWidget {
   }
 
   ScrollPhysics _getAdaptivePhysics(BuildContext context) {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return const ClampingScrollPhysics(parent: AlwaysScrollableScrollPhysics());
+    }
     return const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics());
   }
 
@@ -68,7 +72,7 @@ class ContactsWorkspace extends StatelessWidget {
               .shade600,
           backgroundImage: photo.isEmpty
               ? null
-              : NetworkImage(ApiService.formatImageUrl(photo)),
+              : avatarImageProvider(ApiService.formatImageUrl(photo)),
           child: Text(initials,
               style: TextStyle(
                   color: Colors.white,
@@ -94,7 +98,7 @@ class ContactsWorkspace extends StatelessWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final muted = scheme.onSurfaceVariant;
     final pale = dark ? const Color(0xFF1E293B) : const Color(0xFFF2F5FA);
-    return ColoredBox(
+    return Material(
       color: dark ? const Color(0xFF0F172A) : Colors.white,
       child: Column(children: [
         TabHeading(title: 'Danh bạ', brandActions: [
@@ -178,18 +182,22 @@ class ContactsWorkspace extends StatelessWidget {
                             ])));
                   }
                   final q = normalize(query).toLowerCase();
-                  final users = (snapshot.data ?? [])
-                      .whereType<Map>()
-                      .map((u) => Map<String, dynamic>.from(u))
-                      .where((u) => u['id']?.toString() != currentUserId)
-                      .where((u) =>
-                          normalize('${_name(u)} ${u['username'] ?? ''}')
-                              .toLowerCase()
-                              .contains(q))
-                      .toList()
-                    ..sort((a, b) => normalize(_name(a))
-                        .toLowerCase()
-                        .compareTo(normalize(_name(b)).toLowerCase()));
+                  final keyed = <({Map<String, dynamic> user, String sortKey})>[];
+                  for (final raw in snapshot.data ?? const []) {
+                    if (raw is! Map) continue;
+                    final user = raw is Map<String, dynamic>
+                        ? raw
+                        : Map<String, dynamic>.from(raw);
+                    if (user['id']?.toString() == currentUserId) continue;
+                    final sortKey = normalize(_name(user)).toLowerCase();
+                    if (q.isNotEmpty) {
+                      final hay = '$sortKey ${normalize((user['username'] ?? '').toString()).toLowerCase()}';
+                      if (!hay.contains(q)) continue;
+                    }
+                    keyed.add((user: user, sortKey: sortKey));
+                  }
+                  keyed.sort((a, b) => a.sortKey.compareTo(b.sortKey));
+                  final users = [for (final item in keyed) item.user];
                   final online = users.where(_online).toList();
                   return RepaintBoundary(
                     child: CustomScrollView(

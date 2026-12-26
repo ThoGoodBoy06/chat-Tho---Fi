@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../providers/chat_provider.dart';
 import '../services/api_service.dart';
 import '../services/network_status.dart';
+import '../utils/avatar_cache.dart';
 import '../utils/avatar_image.dart';
 
 ImageProvider profileCoverImage(String? url) {
@@ -17,49 +18,71 @@ ImageProvider profileCoverImage(String? url) {
 }
 
 /// Starts as soon as cached account data is displayed, without waiting for API
-/// refreshes, message preloads or the first visit to the profile tab.
+/// refreshes, message preloads or the first visit to the profile/contacts tabs.
 class AccountImageWarmup extends StatelessWidget {
   const AccountImageWarmup({super.key});
   @override
   Widget build(BuildContext context) {
-    return Selector<ChatProvider, ({String? userId, String? avatar, String? cover, List<String> convAvatars})>(
+    return Selector<ChatProvider,
+        ({String? userId, String? avatar, String? cover, List<String> avatars})>(
       selector: (_, provider) {
         final user = provider.currentUser;
-        final convAvatars = <String>[];
+        final avatars = <String>[];
+        final seen = <String>{};
+        void addUrl(String? raw) {
+          if (raw == null) return;
+          final trimmed = raw.trim();
+          if (trimmed.isEmpty || trimmed.startsWith('data:')) return;
+          final formatted = ApiService.formatImageUrl(trimmed);
+          if (formatted.isNotEmpty && seen.add(formatted)) {
+            avatars.add(formatted);
+          }
+        }
+
         if (user != null) {
-          for (final conversation in provider.conversations.take(10)) {
-            final av = conversation.avatar;
-            if (av != null && av.isNotEmpty) convAvatars.add(av);
+          // 1. Visible conversation avatars first (up to 40 rooms).
+          for (final conversation in provider.conversations.take(40)) {
+            addUrl(conversation.avatar);
+          }
+          // 2. Current user avatar.
+          addUrl(user.avatar);
+          // 3. Member avatars from top conversations (for read receipts & headers).
+          for (final conversation in provider.conversations.take(12)) {
+            for (final member in conversation.members.take(6)) {
+              if (member.id != user.id) addUrl(member.avatar);
+            }
+          }
+          // 4. Cached contacts/friends avatars so Contacts tab opens with photos ready.
+          for (final friendAvatar in provider.friendAvatarUrls.take(40)) {
+            addUrl(friendAvatar);
           }
         }
         return (
           userId: user?.id,
           avatar: user?.avatar,
           cover: user?.coverImage,
-          convAvatars: convAvatars,
+          avatars: avatars,
         );
       },
       shouldRebuild: (prev, next) =>
           prev.userId != next.userId ||
           prev.avatar != next.avatar ||
           prev.cover != next.cover ||
-          !listEquals(prev.convAvatars, next.convAvatars),
+          !listEquals(prev.avatars, next.avatars),
       builder: (_, data, __) {
         final images = <ImageProvider>[];
         if (data.userId != null) {
-          if (data.avatar?.isNotEmpty == true) {
-            final image = NetworkImage(ApiService.formatImageUrl(data.avatar!));
-            images.add(resizeAvatar(image, size: 192));
-            if (!kIsWeb) {
-              images.add(resizeAvatar(image, size: 384));
-            }
+          // Warm all avatars first so chat list, headers, and contacts paint immediately.
+          for (final avatarUrl in data.avatars) {
+            images.add(resizeAvatar(avatarImageProvider(avatarUrl), size: 192));
           }
-          images.add(profileCoverImage(data.cover));
-          for (final avatarUrl in data.convAvatars) {
+          if (data.avatar?.isNotEmpty == true && !kIsWeb) {
             images.add(resizeAvatar(
-                NetworkImage(ApiService.formatImageUrl(avatarUrl)),
-                size: 192));
+                avatarImageProvider(ApiService.formatImageUrl(data.avatar!)),
+                size: 384));
           }
+          // Profile cover loads last so the large banner never blocks avatars.
+          images.add(profileCoverImage(data.cover));
         }
         return ValueListenableBuilder<bool>(
           valueListenable: NetworkStatus.online,
@@ -67,6 +90,7 @@ class AccountImageWarmup extends StatelessWidget {
             key: ValueKey(data.userId),
             images: images,
             enabled: online,
+            concurrency: 6,
           ),
         );
       },
@@ -74,13 +98,18 @@ class AccountImageWarmup extends StatelessWidget {
   }
 }
 
-/// Two workers share the same ImageCache keys as the visible widgets. Rebuilds
-/// do not download duplicates; changed/versioned URLs are warmed automatically.
+/// Bounded parallel workers share the same ImageCache keys as the visible widgets.
+/// Rebuilds do not download duplicates; changed/versioned URLs are warmed automatically.
 class ImageWarmup extends StatefulWidget {
   const ImageWarmup(
-      {super.key, required this.images, this.enabled = true, this.load});
+      {super.key,
+      required this.images,
+      this.enabled = true,
+      this.concurrency = 2,
+      this.load});
   final List<ImageProvider> images;
   final bool enabled;
+  final int concurrency;
   @visibleForTesting
   final Future<void> Function(ImageProvider, BuildContext)? load;
   @override
@@ -109,7 +138,7 @@ class _ImageWarmupState extends State<ImageWarmup> {
   void _schedule() {
     if (_scheduled || !widget.enabled) return;
     _scheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    scheduleMicrotask(() {
       _scheduled = false;
       if (mounted) _drain();
     });
@@ -117,8 +146,9 @@ class _ImageWarmupState extends State<ImageWarmup> {
 
   void _drain() {
     if (!mounted || !widget.enabled) return;
+    final limit = widget.concurrency < 1 ? 1 : widget.concurrency;
     for (final image in widget.images.toSet()) {
-      if (_running.length >= 2) break;
+      if (_running.length >= limit) break;
       if (_done.contains(image) ||
           _running.contains(image) ||
           _failed.contains(image)) continue;

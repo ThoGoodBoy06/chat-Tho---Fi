@@ -10,6 +10,7 @@ import '../providers/chat_provider.dart';
 import '../providers/theme_provider.dart';
 import '../services/api_service.dart';
 import '../services/socket_service.dart';
+import '../utils/avatar_cache.dart';
 
 class OtherUserProfileScreen extends StatefulWidget {
   final String userId;
@@ -641,7 +642,7 @@ class _OtherUserProfileScreenState extends State<OtherUserProfileScreen> {
                                 context,
                                 MaterialPageRoute(
                                   builder: (_) => ProfilePhotoViewer(
-                                    image: NetworkImage(avatarUrl),
+                                    image: avatarImageProvider(avatarUrl),
                                     title: fullName,
                                   ),
                                 ),
@@ -668,7 +669,7 @@ class _OtherUserProfileScreenState extends State<OtherUserProfileScreen> {
                               radius: 46,
                               backgroundColor: const Color(0xFF0068FF),
                               backgroundImage: avatarUrl.isNotEmpty
-                                  ? NetworkImage(avatarUrl)
+                                  ? avatarImageProvider(avatarUrl)
                                   : null,
                               child: Text(
                                 fullName.isNotEmpty ? fullName[0].toUpperCase() : 'U',

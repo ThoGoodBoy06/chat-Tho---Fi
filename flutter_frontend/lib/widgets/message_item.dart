@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../services/api_service.dart';
+import '../utils/avatar_cache.dart';
 import '../utils/avatar_image.dart';
 
 /// MessageItemBubble: Widget hiển thị một bong bóng tin nhắn riêng biệt.
@@ -45,7 +46,7 @@ class MessageItemBubble extends StatelessWidget {
                 backgroundColor: const Color(0xFF0068FF),
                 backgroundImage: (avatarUrl != null && avatarUrl!.isNotEmpty)
                     ? resizeAvatar(
-                        NetworkImage(ApiService.formatImageUrl(avatarUrl!)),
+                        avatarImageProvider(ApiService.formatImageUrl(avatarUrl!)),
                         size: 56,
                       )
                     : null,

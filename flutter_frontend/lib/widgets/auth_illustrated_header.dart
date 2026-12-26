@@ -12,7 +12,7 @@ class AuthIllustratedHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final reduced = MediaQuery.of(context).disableAnimations;
+    final reduced = MediaQuery.disableAnimationsOf(context);
     final duration = Duration(milliseconds: reduced ? 0 : 300);
     final text = register
         ? 'Một tài khoản mới, ngàn câu chuyện chờ bạn.'

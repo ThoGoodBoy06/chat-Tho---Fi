@@ -3,9 +3,10 @@
 
 <head>
   <base href="/">
+  <script defer src="/flash_search.js"></script>
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="Chat Tho-Fi Application">
+  <meta name="description" content="FlashChat Application">
   <meta name="viewport"
     content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 
@@ -16,14 +17,14 @@
   <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 
   <!-- High Priority Preloads & Early Parallel Engine Boot -->
-  <link rel="preload" href="/flutter_bootstrap.js?v=a22b5dd4d0551b81" as="script" fetchpriority="high">
+  <link rel="preload" href="/flutter_bootstrap.js?v=a68cf1d64459d63f" as="script" fetchpriority="high">
   <link rel="preload" href="/tho_fi_logo_web.webp" as="image" fetchpriority="low">
   <style>body, button, input, textarea, select { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }</style>
   <script id="app-code-loader">
     // Start downloading main.dart.js and CanvasKit WASM from <head> in parallel
     // with HTML parsing, while still safely purging stale SW caches on upgrades.
     (async function () {
-      const version = 'a22b5dd4d0551b81';
+      const version = 'a68cf1d64459d63f';
       const corePaths = new Set(['/main.dart.js', '/flutter_bootstrap.js', '/webrtc_audio_helper.js', '/web_notifications.js', '/app_fonts.css', '/assets/FontManifest.json', '/assets/AssetManifest.json', '/assets/AssetManifest.bin']);
       if (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller) {
         const preloadMain = document.createElement('link');
@@ -46,6 +47,8 @@
       }
       async function cleanStaleCachesIfNeeded() {
         if (!('caches' in window) || navigator.onLine === false) return;
+        const active = navigator.serviceWorker?.controller;
+        if (!active || new URL(active.scriptURL).searchParams.get('shell') === '2') return;
         const names = await caches.keys();
         const staleNames = names.filter(function (name) {
           return (name.startsWith('chat-thofi-assets-') || name === 'flutter-app-cache') &&
@@ -92,9 +95,9 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Chat Tho-Fi">
+  <meta name="apple-mobile-web-app-title" content="FlashChat">
   <meta name="theme-color" content="#007AFF">
-  <meta name="application-name" content="Chat Tho-Fi">
+  <meta name="application-name" content="FlashChat">
 
   <!-- Icons -->
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -103,7 +106,7 @@
   <link rel="icon" type="image/png" sizes="512x512" href="/icon.png">
   <link rel="shortcut icon" href="/icon-192.png">
 
-  <title>Chat Tho-Fi</title>
+  <title>FlashChat</title>
 
   <!-- Skeleton Shimmer Animation System -->
     <!-- Skeleton Shimmer Animation System -->
@@ -175,7 +178,7 @@
         var hasBottomBar = (type === 'chats' || type === 'contacts') && window.innerWidth < 900;
         var hasTopBar = (type === 'chats' || type === 'contacts');
         el.style.top = hasTopBar ? 'calc(56px + env(safe-area-inset-top, 0px))' : '0';
-        el.style.bottom = hasBottomBar ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : '0';
+        el.style.bottom = hasBottomBar ? 'calc(60px + env(safe-area-inset-bottom, 0px))' : '0';
         if (isDark) el.classList.add('sk-dark'); else el.classList.remove('sk-dark');
 
         var html = '';
@@ -909,10 +912,10 @@
   <div id="loading-screen">
     <div class="splash-container">
       <div class="splash-logo-box">
-        <img src="/tho_fi_logo_web.webp" alt="Chat Tho-Fi" class="splash-logo"
+        <img src="/tho_fi_logo_web.webp" alt="FlashChat" class="splash-logo"
           onerror="this.src='/icon-192.png'">
       </div>
-      <div class="splash-title">Chat Tho-Fi</div>
+      <div class="splash-title">FlashChat</div>
       <div class="splash-subtitle">Kết nối tức thì • Siêu mượt mà</div>
       <div class="splash-bar-wrap">
         <div class="splash-bar-inner"></div>
@@ -1665,7 +1668,7 @@
   <div id="ai-welcome-view" class="ai-welcome-container">
     <div class="ai-welcome-content">
       <div class="ai-welcome-logo-wrapper">
-        <img src="/tho_fi_logo_web.webp" class="ai-welcome-logo" alt="Chat AI Tho-Fi" />
+        <img src="/tho_fi_logo_web.webp" class="ai-welcome-logo" alt="Trợ lý FlashChat" />
       </div>
       <div id="ai-welcome-title" class="ai-welcome-title">Hôm nay bạn thế nào, Tho?</div>
     </div>
@@ -2623,7 +2626,7 @@
           </div>
           <div class="notif-guide-step">
             <div class="notif-step-badge">4</div>
-            <div>Vào <b>Cài đặt iPhone ➔ Thông báo ➔ Chat Tho-Fi</b> ➔ Bật Màn hình khóa, Biểu ngữ & Âm thanh.</div>
+            <div>Vào <b>Cài đặt iPhone ➔ Thông báo ➔ FlashChat</b> ➔ Bật Màn hình khóa, Biểu ngữ & Âm thanh.</div>
           </div>
           <div style="font-size:12px;line-height:1.5;margin-top:10px">Rung và âm báo trên iPhone do iOS quyết định theo cài đặt Âm thanh & Cảm ứng, Thông báo và chế độ Tập trung. App không thể ép rung khi hệ điều hành chặn.</div>
         </div>
@@ -2914,6 +2917,7 @@
             const variant = new URL(canvasKit.name).pathname.split('/')[2];
             workerUrl.searchParams.set('canvaskit', variant === 'canvaskit.wasm' ? 'full' : variant);
           }
+          workerUrl.searchParams.set('shell', '2');
           navigator.serviceWorker.register(workerUrl, {updateViaCache: 'none'}).then(function () {
             console.log('[PWA] Service Worker đăng ký thành công cho PWA');
           }).catch(function (err) {
@@ -3183,7 +3187,7 @@
   </div>
 <script>
 /**
- * Chat Tho-Fi - Reaction Detail Modal & Bottom Sheet
+ * FlashChat - Reaction Detail Modal & Bottom Sheet
  * Supports viewing reaction details & removing own reaction ("Bạn" + "Gỡ" button)
  * Compatible with http://localhost:3000 & production
  */
@@ -3546,7 +3550,7 @@
 
   <script id="app-update-manager">
     (function () {
-      const pageVersion = 'a22b5dd4d0551b81';
+      const pageVersion = 'a68cf1d64459d63f';
       let checking = false;
       let lastCheck = 0;
       function showUpdate(version) {

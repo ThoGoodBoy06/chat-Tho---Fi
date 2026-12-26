@@ -178,7 +178,7 @@
         var hasBottomBar = (type === 'chats' || type === 'contacts') && window.innerWidth < 900;
         var hasTopBar = (type === 'chats' || type === 'contacts');
         el.style.top = hasTopBar ? 'calc(56px + env(safe-area-inset-top, 0px))' : '0';
-        el.style.bottom = hasBottomBar ? 'calc(72px + env(safe-area-inset-bottom, 0px))' : '0';
+        el.style.bottom = hasBottomBar ? 'calc(60px + env(safe-area-inset-bottom, 0px))' : '0';
         if (isDark) el.classList.add('sk-dark'); else el.classList.remove('sk-dark');
 
         var html = '';

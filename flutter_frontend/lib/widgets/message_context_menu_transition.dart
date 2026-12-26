@@ -15,7 +15,7 @@ class MessageContextMenuTransition extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (MediaQuery.of(context).disableAnimations) return child;
+    if (MediaQuery.disableAnimationsOf(context)) return child;
     return AnimatedBuilder(
       animation: animation,
       child: RepaintBoundary(child: child),

@@ -20,8 +20,9 @@ SELECT membership::jsonb || jsonb_build_object('Conversations',jsonb_build_objec
 'Messages',CASE WHEN last_id IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(latest) END,
 '_count',jsonb_build_object('Messages',(SELECT count(*) FROM "Messages" m WHERE m."conversationId"=rooms.id AND m."isRead"=false AND m."senderId"<>$1 AND NOT coalesce($1=ANY(m."deletedBy"),false))),
 'ConversationMembers',(SELECT jsonb_agg(to_jsonb(cm)||jsonb_build_object('Users',jsonb_build_object(
-'id',u.id,'fullName',u."fullName",'username',u.username,'avatar','/api/users/'||u.id||'/avatar',
-'coverPhoto',CASE WHEN u."coverPhoto" IS NOT NULL THEN '/api/users/'||u.id||'/cover' END,
+'id',u.id,'fullName',u."fullName",'username',u.username,
+'avatar',CASE WHEN trim(coalesce(u.avatar,''))<>'' THEN '/api/users/'||u.id||'/avatar?v='||coalesce(floor(extract(epoch from u."updatedAt")*1000)::bigint,0) END,
+'coverPhoto',CASE WHEN trim(coalesce(u."coverPhoto",''))<>'' THEN '/api/users/'||u.id||'/cover?v='||coalesce(floor(extract(epoch from u."updatedAt")*1000)::bigint,0) END,
 'bio',u.bio,'isOnline',u."isOnline",'lastActive',u."lastActive")))
 FROM "ConversationMembers" cm JOIN "Users" u ON u.id=cm."userId" WHERE cm."conversationId"=rooms.id)))
 FROM rooms ORDER BY coalesce(activity,"createdAt") DESC NULLS LAST,id

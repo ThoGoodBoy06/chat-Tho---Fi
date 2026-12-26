@@ -37,7 +37,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       } else if (widget.initialSection == 'privacy') {
         final target = _accountSectionKey.currentContext;
         if (target != null) Scrollable.ensureVisible(target,
-          duration: Duration(milliseconds: MediaQuery.of(context).disableAnimations ? 0 : 220));
+          duration: Duration(milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 220));
       }
     });
   }
@@ -331,7 +331,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
           return Container(
             constraints: BoxConstraints(
-              maxHeight: MediaQuery.of(context).size.height * 0.88,
+              maxHeight: MediaQuery.sizeOf(context).height * 0.88,
             ),
             decoration: BoxDecoration(
               color: cardBg,

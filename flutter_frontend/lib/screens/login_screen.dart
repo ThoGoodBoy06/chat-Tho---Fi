@@ -35,7 +35,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   static const _blue = Color(0xFF0068FF);
   Duration _duration(int ms) =>
-      Duration(milliseconds: MediaQuery.of(context).disableAnimations ? 0 : ms);
+      Duration(milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : ms);
   @override
   void dispose() {
     _identifierController.dispose();
@@ -534,7 +534,7 @@ class _AuthFieldState extends State<_AuthField> {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final reduced = MediaQuery.of(context).disableAnimations;
+    final reduced = MediaQuery.disableAnimationsOf(context);
     final blue = dark ? const Color(0xFF80B4FF) : const Color(0xFF0068FF);
     final border = OutlineInputBorder(
         borderRadius: BorderRadius.circular(13), borderSide: BorderSide.none);

@@ -10,7 +10,7 @@ WITH edges AS (
 people AS (
  SELECT id,coalesce(nullif("fullName",''),username) AS "fullName", username,phone,email,"isOnline",
  "lastActive" AT TIME ZONE 'UTC' AS "lastActive",
- CASE WHEN trim(avatar)<>'' THEN '/api/users/'||id||'/avatar' END AS avatar,
+ CASE WHEN trim(coalesce(avatar,''))<>'' THEN '/api/users/'||id||'/avatar?v='||coalesce(floor(extract(epoch from "updatedAt")*1000)::bigint,0) END AS avatar,
  CASE WHEN id=$1 THEN 'SELF' WHEN priority=3 THEN 'FRIEND' WHEN priority IN (1,2) THEN 'PENDING' ELSE 'NONE' END AS status,
  CASE WHEN id=$1 THEN 'self' WHEN priority=3 THEN 'friends' WHEN priority=2 THEN 'pending_sent' WHEN priority=1 THEN 'pending_received' ELSE 'none' END AS relationship
  FROM "Users" LEFT JOIN peers ON peer=id

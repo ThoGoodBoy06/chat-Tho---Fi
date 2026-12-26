@@ -30,7 +30,7 @@ class _SkeletonBoxState extends State<SkeletonBox>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final reduceMotion =
-        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     if (reduceMotion || !TickerMode.of(context)) {
       _controller.stop();
       _controller.value = 1;
