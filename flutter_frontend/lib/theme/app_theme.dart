@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 
 /// Shared mobile controls: clear focus, comfortable touch targets and calm surfaces.
 class AppTheme {
+  static final ThemeData light = create(Brightness.light);
+  static final ThemeData dark = create(Brightness.dark);
+
   static ThemeData create(Brightness brightness) {
     final dark = brightness == Brightness.dark;
     final scheme = ColorScheme.fromSeed(
@@ -32,7 +35,7 @@ class AppTheme {
       fontFamily: AppTypography.family,
       fontFamilyFallback: AppTypography.emojiFallback,
       scaffoldBackgroundColor:
-          dark ? const Color(0xFF0F172A) : const Color(0xFFF7F9FC),
+          dark ? const Color(0xFF0F172A) : Colors.white,
       appBarTheme: AppBarTheme(
           backgroundColor: scheme.surface,
           foregroundColor: scheme.onSurface,
@@ -62,20 +65,22 @@ class AppTheme {
       iconButtonTheme: IconButtonThemeData(
           style: IconButton.styleFrom(minimumSize: const Size(48, 48))),
       navigationBarTheme: NavigationBarThemeData(
+          height: 60,
           elevation: 0,
           surfaceTintColor: Colors.transparent,
           backgroundColor: scheme.surface,
-          indicatorColor: scheme.primary.withOpacity(0.16),
+          indicatorColor: Colors.transparent,
           indicatorShape: const StadiumBorder(),
           labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
           iconTheme: WidgetStateProperty.resolveWith((states) => IconThemeData(
-              size: 24,
+              size: 23,
               color: states.contains(WidgetState.selected)
                   ? scheme.primary
                   : scheme.onSurfaceVariant)),
           labelTextStyle: WidgetStateProperty.resolveWith((states) => TextStyle(
               fontFamily: AppTypography.family,
               fontSize: 11,
+              height: 1.15,
               fontWeight: states.contains(WidgetState.selected)
                   ? FontWeight.w700
                   : FontWeight.w500,

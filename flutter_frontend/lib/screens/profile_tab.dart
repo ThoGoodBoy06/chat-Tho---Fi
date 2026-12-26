@@ -4,6 +4,7 @@ import 'profile_photo_viewer.dart';
 import '../widgets/profile_cover.dart';
 import '../widgets/tab_design.dart';
 import '../widgets/app_avatar.dart';
+import '../utils/avatar_cache.dart';
 import 'dart:async';
 import 'package:universal_html/html.dart' as html;
 import 'package:flutter/material.dart';
@@ -88,6 +89,9 @@ class _ProfileTabState extends State<ProfileTab> {
     final provider = context.read<ChatProvider>();
     final original = provider.currentUser;
     if (original == null) return;
+    if (field == 'avatar') {
+      await AvatarCache.invalidateUser(original.id);
+    }
     // Apply the successful upload immediately, then replace its data URL with
     // the stored server URL. Refreshing conversations does not refresh /me.
     await provider.setCurrentUser({...original.toJson(), field: image});
@@ -455,7 +459,7 @@ class _ProfileTabState extends State<ProfileTab> {
                                               MaterialPageRoute(
                                                   builder: (_) => ProfilePhotoViewer(
                                                       title: 'Ảnh đại diện',
-                                                      image: NetworkImage(
+                                                      image: avatarImageProvider(
                                                           avatar))))
                                           : null,
                                       child: AppAvatar(
@@ -464,7 +468,7 @@ class _ProfileTabState extends State<ProfileTab> {
                                           backgroundColor:
                                               const Color(0xFF0068FF),
                                           backgroundImage: avatar != null && avatar.isNotEmpty
-                                              ? NetworkImage(avatar)
+                                              ? avatarImageProvider(avatar)
                                               : null,
                                           child: _isUploadingAvatar
                                               ? const CircularProgressIndicator(

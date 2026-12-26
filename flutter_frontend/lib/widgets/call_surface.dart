@@ -25,7 +25,7 @@ class CallSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final reduceMotion = MediaQuery.of(context).disableAnimations;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return Material(
       color: const Color(0xFF101923),
       child: Stack(fit: StackFit.expand, children: [
@@ -154,7 +154,7 @@ class CallControl extends StatelessWidget {
     child: Column(mainAxisSize: MainAxisSize.min, children: [
       Semantics(button: true, label: label, enabled: !busy && onPressed != null,
         onTap: busy ? null : onPressed, excludeSemantics: true,
-        child: AnimatedContainer(duration: Duration(milliseconds: MediaQuery.of(context).disableAnimations ? 0 : 140),
+        child: AnimatedContainer(duration: Duration(milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 140),
         decoration: BoxDecoration(shape: BoxShape.circle,
           color: color ?? (active ? const Color(0xFFEAF2F9) : const Color(0xFF2C3B4A))),
         child: IconButton(onPressed: busy ? null : onPressed,

@@ -30,14 +30,18 @@ class SmoothWebScrollBehavior extends MaterialScrollBehavior {
 
   @override
   ScrollPhysics getScrollPhysics(BuildContext context) {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return const ClampingScrollPhysics(parent: AlwaysScrollableScrollPhysics());
+    }
     return const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics());
   }
 }
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  PaintingBinding.instance.imageCache.maximumSize = 300;
-  PaintingBinding.instance.imageCache.maximumSizeBytes = 120 << 20;
+  PaintingBinding.instance.imageCache.maximumSize = kIsWeb ? 300 : 450;
+  PaintingBinding.instance.imageCache.maximumSizeBytes =
+      kIsWeb ? (80 << 20) : (140 << 20);
   runApp(
     MultiProvider(
       providers: [
@@ -232,24 +236,19 @@ class _ChatThoFiAppState extends State<ChatThoFiApp> {
 
   @override
   Widget build(BuildContext context) {
-    final themeProvider = Provider.of<ThemeProvider>(context);
+    final themeMode = context.select<ThemeProvider, ThemeMode>((t) => t.themeMode);
 
     return MaterialApp(
       title: 'FlashChat',
       debugShowCheckedModeBanner: false,
       scrollBehavior: const SmoothWebScrollBehavior(),
-      themeMode: themeProvider.themeMode,
-      theme: AppTheme.create(Brightness.light),
-      darkTheme: AppTheme.create(Brightness.dark),
+      themeMode: themeMode,
+      theme: AppTheme.light,
+      darkTheme: AppTheme.dark,
       builder: (context, child) {
-        final mediaQueryData = MediaQuery.of(context);
-        return MediaQuery(
-          data: mediaQueryData.copyWith(
-            textScaler: mediaQueryData.textScaler.clamp(
-              minScaleFactor: 0.8,
-              maxScaleFactor: 1.0,
-            ),
-          ),
+        return MediaQuery.withClampedTextScaling(
+          minScaleFactor: 0.8,
+          maxScaleFactor: 1.0,
           child: ValueListenableBuilder<bool>(
             valueListenable: NetworkStatus.online, child: child!,
             builder: (context, online, page) => Column(children: [

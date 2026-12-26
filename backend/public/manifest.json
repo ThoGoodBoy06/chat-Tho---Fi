@@ -1,7 +1,7 @@
 {
   "id": "/?pwa=1",
-  "name": "Chat Tho-Fi",
-  "short_name": "Chat Tho-Fi",
+  "name": "FlashChat",
+  "short_name": "FlashChat",
   "description": "Ứng dụng nhắn tin gọi điện Real-time",
   "start_url": "/",
   "scope": "/",

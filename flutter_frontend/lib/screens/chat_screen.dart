@@ -27,6 +27,7 @@ import '../providers/theme_provider.dart';
 import '../services/socket_service.dart';
 import '../services/api_service.dart';
 import '../services/network_status.dart';
+import '../utils/avatar_cache.dart';
 import '../utils/avatar_image.dart';
 import '../services/sound_service.dart';
 import 'friend_requests_screen.dart';
@@ -117,6 +118,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
   ChatProvider? _boundProvider;
   bool _messageMenuOpen = false;
   bool _reactionAssetsWarmed = false;
+  bool _shaderWarmed = false;
+  Timer? _shaderWarmupTimer;
   int _currentTabIndex = 0; // 0: Tin nhắn, 1: Danh bạ, 2: Tin tức, 3: Trợ lý AI, 4: Cá nhân
   final Set<int> _visitedTabs = {0};
   late AnimationController _mobileChatSlideController;
@@ -266,39 +269,21 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final provider = Provider.of<ChatProvider>(context, listen: false);
-      provider.onHighlightMessage = (msgId) {
-        _scrollToMessageById(msgId);
-        if (mounted) {
-          setState(() => _highlightedMessageId = msgId);
-          _highlightTimer?.cancel();
-          _highlightTimer = Timer(const Duration(milliseconds: 2500), () {
-            if (mounted) setState(() => _highlightedMessageId = null);
-          });
-        }
-      };
-    });
     _mobileChatSlideController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 240),
-      reverseDuration: const Duration(milliseconds: 200),
+      reverseDuration: const Duration(milliseconds: 210),
     );
     _mobileChatSlideAnimation = CurvedAnimation(
       parent: _mobileChatSlideController,
       curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
+      reverseCurve: Curves.easeOutCubic,
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        final chatProv = Provider.of<ChatProvider>(context, listen: false);
-        chatProv.onConversationSelected = () {
-          _jumpToBottom();
-        };
+    _shaderWarmupTimer = Timer(const Duration(milliseconds: 400), () {
+      if (mounted && !_shaderWarmed) {
+        setState(() => _shaderWarmed = true);
       }
     });
-    // Trì hoãn tải danh bạ đến khi người dùng mở Tab Danh bạ (hoặc refresh ngầm sau) để không tranh băng thông lúc khởi động Tab Tin nhắn
     _contactPresenceSub = SocketService.onUserStatusChanged.listen((data) {
       final id = data['userId']?.toString() ?? data['id']?.toString();
       if (!mounted || id == null || id.isEmpty) return;
@@ -334,6 +319,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
     });
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       final provider = Provider.of<ChatProvider>(context, listen: false);
       _boundProvider = provider;
       provider.addListener(_switchComposer);
@@ -343,12 +329,43 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
       provider.onIncomingPreview = _showPreview;
       provider.onNewMessageReceived = _scrollToBottomIfNearBottom;
       provider.onConversationSelected = _jumpToBottom;
+      provider.onHighlightMessage = (msgId) {
+        _scrollToMessageById(msgId);
+        if (mounted) {
+          setState(() => _highlightedMessageId = msgId);
+          _highlightTimer?.cancel();
+          _highlightTimer = Timer(const Duration(milliseconds: 2500), () {
+            if (mounted) setState(() => _highlightedMessageId = null);
+          });
+        }
+      };
       _initCallListeners();
       _fetchPendingRequestsCount();
+      unawaited(_primeCachedFriends(provider));
     });
     _textController.addListener(_onTextChanged);
     _scrollController.addListener(_onScroll);
     _inputFocusNode.addListener(_onInputFocusChanged);
+  }
+
+  Future<void> _primeCachedFriends(ChatProvider provider) async {
+    final userId = provider.currentUser?.id;
+    if (userId == null || userId.isEmpty) return;
+    final cached = await ApiService.getCachedFriends(userId);
+    if (!mounted) return;
+    if (cached.isNotEmpty) {
+      _contactsFuture ??= Future.value(cached);
+      provider.updateFriendAvatars(cached);
+    }
+  }
+
+  Future<List<dynamic>> _fetchFriendsWithCache(ChatProvider provider) async {
+    final userId = provider.currentUser?.id;
+    final list = await ApiService.getFriends(cacheUserId: userId);
+    if (mounted) {
+      provider.updateFriendAvatars(list);
+    }
+    return list;
   }
 
   @override
@@ -366,8 +383,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
 
   Future<void> _refreshFriendsListSilently() async {
     try {
-      final friends = await ApiService.getFriends();
+      final provider = _boundProvider;
+      final friends = await ApiService.getFriends(
+        cacheUserId: provider?.currentUser?.id,
+      );
       if (mounted) {
+        provider?.updateFriendAvatars(friends);
         setState(() {
           _contactsFuture = Future.value(friends);
         });
@@ -453,7 +474,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
     _hidePreview();
     final key = UniqueKey();
     _preview = OverlayEntry(builder: (ctx) => Positioned(
-      top: MediaQuery.of(ctx).padding.top + 8, left: 12, right: 12,
+      top: MediaQuery.paddingOf(ctx).top + 8, left: 12, right: 12,
       child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 440),
         child: TweenAnimationBuilder<double>(
           duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic,
@@ -614,7 +635,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
     final key = '$url|$size';
     return _partnerAvatarProviders.putIfAbsent(
       key,
-      () => resizeAvatar(NetworkImage(url), size: size),
+      () => resizeAvatar(avatarImageProvider(url), size: size),
     );
   }
 
@@ -663,6 +684,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
 
   @override
   void dispose() {
+    _shaderWarmupTimer?.cancel();
     _contactPresenceSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _visibilitySub?.cancel();
@@ -1017,7 +1039,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
       barrierDismissible: true,
       barrierLabel: 'Đóng menu tin nhắn',
       barrierColor: Colors.black.withOpacity(0.24),
-      transitionDuration: MediaQuery.of(context).disableAnimations
+      transitionDuration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero : const Duration(milliseconds: 180),
       // The route barrier fades independently; only the menu is transformed.
       transitionBuilder: (_, __, ___, child) => child,
@@ -1158,7 +1180,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
 
                                         if (isImg) {
                                           return Container(
-                                            constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.72),
+                                            constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.72),
                                             decoration: BoxDecoration(
                                               borderRadius: BorderRadius.circular(18),
                                               boxShadow: [
@@ -1177,7 +1199,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                                         }
 
                                         return Container(
-                                          constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.72),
+                                          constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.72),
                                           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
                                           decoration: BoxDecoration(
                                             color: isMe ? const Color(0xFF0068FF) : Colors.white,
@@ -1747,12 +1769,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
       });
     }
 
-    final isDark = Provider.of<ThemeProvider>(context).isDarkMode;
-    final screenWidth = MediaQuery.of(context).size.width;
+    final isDark = context.select<ThemeProvider, bool>((t) => t.isDarkMode);
+    final screenWidth = MediaQuery.sizeOf(context).width;
     final isDesktop = screenWidth >= 900;
     final isChatOpen = (selectedConv != null || _mobileChatSlideController.value > 0.01);
 
-    final bgColor = isDark ? const Color(0xFF0F172A) : const Color(0xFFF0F2F5);
+    final bgColor = isDark ? const Color(0xFF0F172A) : Colors.white;
 
     return PopScope(
       canPop: !isChatOpen && _currentTabIndex == 0,
@@ -1771,6 +1793,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
           children: [
             const AccountImageWarmup(),
             SafeArea(
+              bottom: isDesktop,
               child: Container(
                 color: bgColor,
                 child: Row(
@@ -1783,11 +1806,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                 ),
               ),
             ),
-            const Positioned(
-              left: -9999,
-              top: -9999,
-              child: _ShaderWarmupWidget(),
-            ),
+            if (!_shaderWarmed)
+              const Positioned(
+                left: -9999,
+                top: -9999,
+                child: _ShaderWarmupWidget(),
+              ),
           ],
         ),
       ),
@@ -1800,7 +1824,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
         return Row(
           children: [
             SizedBox(
-              width: MediaQuery.of(context).size.width * 0.35,
+              width: MediaQuery.sizeOf(context).width * 0.35,
               child: _buildChatList(provider),
             ),
             const VerticalDivider(width: 1, color: Color(0xFFE4E6EB)),
@@ -1851,7 +1875,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
     }
     return Column(
       children: [
-        Expanded(child: content),
+        Expanded(
+          child: MediaQuery.removePadding(
+            context: context,
+            removeBottom: true,
+            child: content,
+          ),
+        ),
         _buildMobileBottomBar(),
       ],
     );
@@ -1875,15 +1905,21 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
 
   Widget _buildMobileMessengerView(ChatProvider provider) {
     final activeConv = provider.selectedConversation ?? _activeMobileConversation;
-    final isDark = Provider.of<ThemeProvider>(context).isDarkMode;
-    final bgColor = isDark ? const Color(0xFF0F172A) : const Color(0xFFF0F2F5);
+    final isDark = context.select<ThemeProvider, bool>((t) => t.isDarkMode);
+    final bgColor = isDark ? const Color(0xFF0F172A) : Colors.white;
 
-    final screenWidth = MediaQuery.of(context).size.width;
+    final screenWidth = MediaQuery.sizeOf(context).width;
     // Build expensive content once per state change, outside animation ticks.
     final conversationList = RepaintBoundary(
       child: Column(
         children: [
-          Expanded(child: _buildChatList(provider)),
+          Expanded(
+            child: MediaQuery.removePadding(
+              context: context,
+              removeBottom: true,
+              child: _buildChatList(provider),
+            ),
+          ),
           _buildMobileBottomBar(),
         ],
       ),
@@ -1940,7 +1976,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                   onHorizontalDragUpdate: (details) {
                     if (_isEdgeDragging) {
                       final delta = details.primaryDelta ?? 0;
-                      final screenWidth = MediaQuery.of(context).size.width;
+                      final screenWidth = MediaQuery.sizeOf(context).width;
                       if (screenWidth > 0) {
                         final currentVal = _mobileChatSlideController.value;
                         _mobileChatSlideController.value =
@@ -2138,21 +2174,23 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
   Widget _buildChatList(ChatProvider provider) {
     return Selector<ChatProvider, List<Object?>>(
       selector: (_, p) => [
-        List<ConversationModel>.of(p.conversations), p.selectedConversationId,
-        p.showUnreadOnly, p.isLoadingConversations, p.currentUser,
-        Map<String, String>.of(p.typingUsers),
+        List<ConversationModel>.of(p.conversations),
+        p.selectedConversationId,
+        p.showUnreadOnly,
+        p.isLoadingConversations,
+        p.currentUser,
       ],
-      builder: (context, _, __) => _buildChatListContent(context.read<ChatProvider>()),
+      builder: (ctx, _, __) => _buildChatListContent(ctx.read<ChatProvider>(), ctx),
     );
   }
 
-  Widget _buildChatListContent(ChatProvider provider) {
+  Widget _buildChatListContent(ChatProvider provider, [BuildContext? buildContext]) {
     if (provider.selectedConversation == null && _lastOpenedConversationId != null) {
       _lastOpenedConversationId = null;
       _expandedTimestampMessageIds.clear();
       _showEmojiPicker = false;
     }
-    final isDark = Provider.of<ThemeProvider>(context).isDarkMode;
+    final isDark = Theme.of(buildContext ?? context).brightness == Brightness.dark;
     final bgColor = isDark ? const Color(0xFF0F172A) : Colors.white;
     final textColor = isDark ? Colors.white : const Color(0xFF000000);
     final subTextColor = isDark ? const Color(0xFF94A3B8) : const Color(0xFF8E8E93);
@@ -2222,7 +2260,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                         ? ListView(
                             physics: const AlwaysScrollableScrollPhysics(),
                             children: [
-                              SizedBox(height: MediaQuery.of(context).size.height * 0.2),
+                              SizedBox(height: MediaQuery.sizeOf(context).height * 0.2),
                               Center(
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,
@@ -2257,7 +2295,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                           )
                         : ListView.builder(
                             physics: _getAdaptiveScrollPhysics(context),
-                            cacheExtent: MediaQuery.sizeOf(context).width < 600 ? 320 : 800,
+                            cacheExtent: MediaQuery.sizeOf(context).width < 600 ? 640 : 900,
                             addAutomaticKeepAlives: false,
                             addRepaintBoundaries: true,
                             itemCount: filteredList.length,
@@ -2272,11 +2310,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                               : bgColor;
 
                           final avatarImg = _partnerAvatarProvider(conv.avatar, size: 104);
-                          return RepaintBoundary(
+                          final initials = _getInitials(conv.name);
+                          final fallbackColor = Colors
+                              .primaries[conv.name.hashCode.abs() % Colors.primaries.length]
+                              .shade600;
+                          return KeyedSubtree(
                             key: ValueKey('conv_row_${conv.id}'),
                             child: InkWell(
                             onTap: () {
-                              final isDesktopScreen = MediaQuery.of(context).size.width >= 900;
+                              final isDesktopScreen = MediaQuery.sizeOf(context).width >= 900;
                               if (isDesktopScreen) {
                                 provider.selectConversation(conv);
                               } else {
@@ -2307,11 +2349,23 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                                               : null,
                                         ),
                                         child: avatarImg != null
-                                            ? AppAvatar(key: ValueKey('conversation_avatar_${conv.id}'), radius: 26,
-                                                backgroundImage: avatarImg)
+                                            ? AppAvatar(
+                                                key: ValueKey('conversation_avatar_${conv.id}'),
+                                                radius: 26,
+                                                backgroundColor: fallbackColor,
+                                                backgroundImage: avatarImg,
+                                                child: Text(
+                                                  initials,
+                                                  style: const TextStyle(
+                                                    fontSize: 16,
+                                                    fontWeight: FontWeight.bold,
+                                                    color: Colors.white,
+                                                  ),
+                                                ),
+                                              )
                                             : Center(
                                                 child: Text(
-                                                  _getInitials(conv.name),
+                                                  initials,
                                                   style: const TextStyle(
                                                     fontSize: 16,
                                                     fontWeight: FontWeight.bold,
@@ -2925,12 +2979,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                             AppAvatar(
                               radius: 20,
                               backgroundColor: primaryColor,
-                              backgroundImage: ((conv.avatar != null && conv.avatar!.isNotEmpty) ||
-                                      (!conv.isGroup && conv.targetUserId != null && conv.targetUserId!.isNotEmpty))
-                                  ? NetworkImage(ApiService.formatImageUrl(
-                                      (conv.avatar != null && conv.avatar!.isNotEmpty)
-                                          ? conv.avatar
-                                          : '/api/users/${conv.targetUserId}/avatar'))
+                              backgroundImage: (conv.avatar != null && conv.avatar!.isNotEmpty)
+                                  ? _partnerAvatarProvider(conv.avatar, size: 120)
                                   : null,
                               child: Text(
                                 conv.name.isNotEmpty ? conv.name[0].toUpperCase() : 'U',
@@ -3141,7 +3191,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                           controller: _scrollController,
                           reverse: true,
                           physics: _getAdaptiveScrollPhysics(context),
-                          cacheExtent: MediaQuery.sizeOf(context).width < 600 ? 320 : 800,
+                          cacheExtent: MediaQuery.sizeOf(context).width < 600 ? 640 : 900,
                         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                         addAutomaticKeepAlives: false,
                         addRepaintBoundaries: true,
@@ -3702,16 +3752,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
           ),
 
           // D. Input Area: Filled icons matching user reference images (+, camera, gallery, mic, pill Aa + emoji, send/like)
-          SafeArea(
-            top: false,
-            bottom: true,
-            child: Container(
-              padding: const EdgeInsets.only(left: 8, right: 8, top: 8, bottom: 12),
-              decoration: BoxDecoration(
-                color: headerBgColor,
-                border: Border(top: BorderSide(color: isDark ? const Color(0xFF334155) : const Color(0xFFE4E6EB))),
-              ),
-              child: IconButtonTheme(
+          Container(
+            decoration: BoxDecoration(
+              color: headerBgColor,
+              border: Border(top: BorderSide(color: isDark ? const Color(0xFF334155) : const Color(0xFFE4E6EB))),
+            ),
+            child: SafeArea(
+              top: false,
+              bottom: true,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 8, right: 8, top: 8, bottom: 10),
+                child: IconButtonTheme(
                 data: IconButtonThemeData(style: IconButton.styleFrom(
                   minimumSize: const Size(36, 48),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -3905,6 +3956,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                         ),
                       ],
                     ),
+                ),
               ),
             ),
           ),
@@ -4173,27 +4225,27 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
       if (call) await _startCall(context, provider, isVideo: false);
     }
     return ContactsWorkspace(
-      friends: _contactsFuture ??= ApiService.getFriends(), currentUserId: provider.currentUser?.id,
+      friends: _contactsFuture ??= _fetchFriendsWithCache(provider), currentUserId: provider.currentUser?.id,
       query: _contactSearchQuery, controller: _contactSearchController,
       onQuery: (value) => setState(() => _contactSearchQuery = value.trim()),
       normalize: _removeAccents, presence: _contactPresence, pending: _pendingFriendRequestsCount,
       onAdd: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AddFriendScreen())),
       onGroups: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MyGroupsScreen())),
-      onRetry: () => setState(() => _contactsFuture = ApiService.getFriends()),
+      onRetry: () => setState(() => _contactsFuture = _fetchFriendsWithCache(provider)),
       onRequests: () async {
         await Navigator.push(context, MaterialPageRoute(builder: (_) => const FriendRequestsScreen()));
         if (!mounted) return;
         _fetchPendingRequestsCount();
-        setState(() => _contactsFuture = ApiService.getFriends());
+        setState(() => _contactsFuture = _fetchFriendsWithCache(provider));
       },
       onProfile: (u) async {
         final id = u['id']?.toString() ?? '';
         if (id.isEmpty) return;
         await Navigator.push(context, MaterialPageRoute(builder: (_) => OtherUserProfileScreen(userId: id, initialUserData: u)));
-        if (mounted) setState(() => _contactsFuture = ApiService.getFriends());
+        if (mounted) setState(() => _contactsFuture = _fetchFriendsWithCache(provider));
       },
       onMessage: (u) => openChat(u), onCall: (u) => openChat(u, call: true),
-      onRemove: (u) => _showUnfriendDialog(u, () => setState(() => _contactsFuture = ApiService.getFriends())),
+      onRemove: (u) => _showUnfriendDialog(u, () => setState(() => _contactsFuture = _fetchFriendsWithCache(provider))),
     );
   }
 
@@ -4342,7 +4394,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                                   children: [
                                     Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                                      constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
+                                      constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.78),
                                       decoration: BoxDecoration(
                                         color: isUser
                                             ? const Color(0xFF0068FF)
@@ -5286,7 +5338,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                     AppAvatar(
                       radius: 54,
                       backgroundColor: const Color(0xFF0068FF),
-                      backgroundImage: fullAvatarUrl.isNotEmpty ? NetworkImage(fullAvatarUrl) : null,
+                      backgroundImage: fullAvatarUrl.isNotEmpty ? avatarImageProvider(fullAvatarUrl) : null,
                       child: Text(
                         liveConv.name.isNotEmpty ? liveConv.name[0].toUpperCase() : 'U',
                         style: const TextStyle(fontSize: 42, color: Colors.white, fontWeight: FontWeight.bold),
@@ -5859,7 +5911,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                       leading: AppAvatar(
                         backgroundColor: const Color(0xFF0068FF),
                         backgroundImage: (member.avatar != null && member.avatar!.isNotEmpty)
-                            ? NetworkImage(ApiService.formatImageUrl(member.avatar))
+                            ? avatarImageProvider(ApiService.formatImageUrl(member.avatar))
                             : null,
                         child: (member.avatar == null || member.avatar!.isEmpty)
                             ? Text(displayName.isNotEmpty ? displayName[0].toUpperCase() : 'U', style: const TextStyle(color: Colors.white))
@@ -7408,48 +7460,66 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
 
   Widget _buildMobileBottomBar() {
     final unread = context.select<ChatProvider, int>((p) => p.totalUnreadCount);
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final unselectedColor =
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final dividerColor =
+        isDark ? const Color(0xFF334155) : const Color(0xFFE5E7EB);
     Widget destinationIcon(int index, int count) => Badge(
       isLabelVisible: count > 0,
       label: Text(count > 99 ? '99+' : '$count'),
       child: NavigationIcon(index, selected: _currentTabIndex == index),
     );
-    return Material(
-      color: scheme.surface,
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        border: Border(top: BorderSide(color: dividerColor, width: 0.75)),
+      ),
       child: NavigationBarTheme(
         data: NavigationBarTheme.of(context).copyWith(
+          height: 60,
+          indicatorColor: Colors.transparent,
+          overlayColor: WidgetStateProperty.all(scheme.primary.withOpacity(0.06)),
           iconTheme: WidgetStateProperty.resolveWith((states) => IconThemeData(
-            size: 24,
+            size: 23,
             color: states.contains(WidgetState.selected)
-                ? scheme.primary : scheme.onSurfaceVariant,
+                ? scheme.primary
+                : unselectedColor,
           )),
           labelTextStyle: WidgetStateProperty.resolveWith((states) => TextStyle(
-            fontFamily: AppTypography.family, fontSize: 11,
+            fontFamily: AppTypography.family,
+            fontSize: 11,
+            height: 1.15,
             fontWeight: states.contains(WidgetState.selected)
-                ? FontWeight.w800 : FontWeight.w500,
+                ? FontWeight.w700
+                : FontWeight.w500,
             color: states.contains(WidgetState.selected)
-                ? scheme.primary : scheme.onSurfaceVariant,
+                ? scheme.primary
+                : unselectedColor,
           )),
         ),
         child: NavigationBar(
-        height: 76,
-        selectedIndex: _currentTabIndex,
-        backgroundColor: scheme.surface,
-        surfaceTintColor: Colors.transparent,
-        indicatorColor: scheme.primary.withOpacity(0.18),
-        indicatorShape: const StadiumBorder(),
-        animationDuration: Duration(milliseconds: MediaQuery.of(context).disableAnimations ? 0 : 200),
-        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        onDestinationSelected: (index) {
-          _switchTab(index);
-        },
-        destinations: [
-          NavigationDestination(tooltip: '', icon: destinationIcon(0, unread), label: 'Tin nhắn'),
-          NavigationDestination(tooltip: '', icon: destinationIcon(1, _pendingFriendRequestsCount), label: 'Danh bạ'),
-          NavigationDestination(tooltip: '', icon: NavigationIcon(2, selected: _currentTabIndex == 2), label: 'Tin tức'),
-          NavigationDestination(tooltip: '', icon: NavigationIcon(3, selected: _currentTabIndex == 3), label: 'Trợ lý AI'),
-          NavigationDestination(tooltip: '', icon: NavigationIcon(4, selected: _currentTabIndex == 4), label: 'Cá nhân'),
-        ],
+          height: 60,
+          elevation: 0,
+          selectedIndex: _currentTabIndex,
+          backgroundColor: scheme.surface,
+          surfaceTintColor: Colors.transparent,
+          indicatorColor: Colors.transparent,
+          indicatorShape: const StadiumBorder(),
+          animationDuration: Duration(
+            milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 160,
+          ),
+          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+          onDestinationSelected: _switchTab,
+          destinations: [
+            NavigationDestination(tooltip: '', icon: destinationIcon(0, unread), label: 'Tin nhắn'),
+            NavigationDestination(tooltip: '', icon: destinationIcon(1, _pendingFriendRequestsCount), label: 'Danh bạ'),
+            NavigationDestination(tooltip: '', icon: NavigationIcon(2, selected: _currentTabIndex == 2), label: 'Tin tức'),
+            NavigationDestination(tooltip: '', icon: NavigationIcon(3, selected: _currentTabIndex == 3), label: 'Trợ lý AI'),
+            NavigationDestination(tooltip: '', icon: NavigationIcon(4, selected: _currentTabIndex == 4), label: 'Cá nhân'),
+          ],
         ),
       ),
     );
@@ -7655,7 +7725,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
       builder: (ctx) => DefaultTabController(
         length: 2,
         child: Container(
-          constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.75),
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.75),
           decoration: BoxDecoration(
             color: bg,
             borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
@@ -7772,7 +7842,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => Container(
-        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.7),
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.7),
         decoration: BoxDecoration(
           color: bg,
           borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
@@ -7934,7 +8004,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                 : allConversations.where((c) => c.name.toLowerCase().contains(searchQuery)).toList();
 
             return Container(
-              constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.75),
+              constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.75),
               decoration: BoxDecoration(
                 color: bg,
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
@@ -8031,7 +8101,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                               radius: 20,
                               backgroundColor: const Color(0xFF0068FF),
                               foregroundImage: conv.avatar != null && conv.avatar!.isNotEmpty
-                                  ? NetworkImage(ApiService.formatImageUrl(conv.avatar!))
+                                  ? avatarImageProvider(ApiService.formatImageUrl(conv.avatar!))
                                   : null,
                               child: Text(
                                 conv.name.isNotEmpty ? conv.name[0].toUpperCase() : '?',
@@ -8956,7 +9026,7 @@ class _ReactionDetailSheetState extends State<_ReactionDetailSheet> {
           return 0;
         });
 
-        final screenWidth = MediaQuery.of(context).size.width;
+        final screenWidth = MediaQuery.sizeOf(context).width;
         final isDesktop = screenWidth > 600;
 
         return GestureDetector(
@@ -8975,7 +9045,7 @@ class _ReactionDetailSheetState extends State<_ReactionDetailSheet> {
                   margin: isDesktop ? const EdgeInsets.symmetric(horizontal: 20, vertical: 30) : EdgeInsets.zero,
               constraints: BoxConstraints(
                 maxWidth: isDesktop ? 460 : double.infinity,
-                maxHeight: MediaQuery.of(context).size.height * 0.65,
+                maxHeight: MediaQuery.sizeOf(context).height * 0.65,
               ),
               decoration: BoxDecoration(
                 color: bgColor,
@@ -9127,7 +9197,7 @@ class _ReactionDetailSheetState extends State<_ReactionDetailSheet> {
                                         radius: 20,
                                         backgroundColor: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
                                         backgroundImage: (avatarUrl != null && avatarUrl.isNotEmpty)
-                                            ? NetworkImage(ApiService.formatImageUrl(avatarUrl))
+                                            ? avatarImageProvider(ApiService.formatImageUrl(avatarUrl))
                                             : null,
                                         child: (avatarUrl == null || avatarUrl.isEmpty)
                                             ? Text(
@@ -9563,7 +9633,7 @@ class _AiHistoryDrawerWidgetState extends State<_AiHistoryDrawerWidget> {
       child: Material(
         color: bgColor,
         child: Container(
-          width: min(340.0, MediaQuery.of(context).size.width * 0.85),
+          width: min(340.0, MediaQuery.sizeOf(context).width * 0.85),
           height: double.infinity,
           decoration: BoxDecoration(
             color: bgColor,

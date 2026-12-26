@@ -7,10 +7,12 @@ import '../models/models.dart';
 import '../services/api_service.dart';
 import '../services/network_status.dart';
 import '../services/socket_service.dart';
+import '../utils/avatar_cache.dart';
 
 class ChatProvider extends ChangeNotifier {
   UserModel? currentUser;
   List<ConversationModel> conversations = [];
+  List<String> friendAvatarUrls = const [];
   ConversationModel? selectedConversation;
   List<MessageModel> _messages = [];
   List<MessageModel>? _messageSnapshot;
@@ -712,6 +714,9 @@ class ChatProvider extends ChangeNotifier {
       final updatedUserId =
           data['id']?.toString() ?? data['userId']?.toString();
       debugPrint('👤 Real-time user profile update for ID $updatedUserId');
+      if (updatedUserId != null && updatedUserId.isNotEmpty) {
+        unawaited(AvatarCache.invalidateUser(updatedUserId));
+      }
       if (updatedUserId != null &&
           currentUser != null &&
           currentUser!.id == updatedUserId) {
@@ -1031,6 +1036,56 @@ class ChatProvider extends ChangeNotifier {
     return true;
   }
 
+  void updateFriendAvatars(List<dynamic> friends) {
+    final urls = <String>[];
+    final seen = <String>{};
+    for (final raw in friends) {
+      if (raw is! Map) continue;
+      final avatar = raw['avatar']?.toString().trim() ?? '';
+      if (avatar.isEmpty || avatar.startsWith('data:')) continue;
+      final formatted = ApiService.formatImageUrl(avatar);
+      if (formatted.isNotEmpty && seen.add(formatted)) {
+        urls.add(formatted);
+      }
+    }
+    if (!listEquals(friendAvatarUrls, urls)) {
+      friendAvatarUrls = List<String>.unmodifiable(urls);
+      if (!_disposed) notifyListeners();
+    }
+    if (urls.isNotEmpty) {
+      unawaited(AvatarCache.warmUrls(urls, maxConcurrent: 6));
+    }
+  }
+
+  void _warmVisibleAvatars() {
+    if (_disposed) return;
+    final urls = <String>[];
+    final seen = <String>{};
+    void add(String? raw) {
+      if (raw == null) return;
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty || trimmed.startsWith('data:')) return;
+      final formatted = ApiService.formatImageUrl(trimmed);
+      if (formatted.isNotEmpty && seen.add(formatted)) urls.add(formatted);
+    }
+
+    for (final conv in conversations.take(40)) {
+      add(conv.avatar);
+    }
+    add(currentUser?.avatar);
+    for (final conv in conversations.take(12)) {
+      for (final member in conv.members.take(6)) {
+        if (member.id != currentUser?.id) add(member.avatar);
+      }
+    }
+    for (final friendAvatar in friendAvatarUrls.take(40)) {
+      add(friendAvatar);
+    }
+    if (urls.isNotEmpty) {
+      unawaited(AvatarCache.warmUrls(urls, maxConcurrent: 6));
+    }
+  }
+
   Future<void> setCurrentUser(Map<String, dynamic> userJson) async {
     final token = await ApiService.getToken();
     if (currentUser?.id != userJson['id']?.toString()) {
@@ -1039,6 +1094,9 @@ class ChatProvider extends ChangeNotifier {
     await ApiService.cacheSessionUser(userJson);
     if (_disposed || token != await ApiService.getToken()) return;
     currentUser = UserModel.fromJson(userJson);
+    if (currentUser?.avatar != null && currentUser!.avatar!.isNotEmpty) {
+      unawaited(AvatarCache.warmUrls([currentUser!.avatar!], maxConcurrent: 2));
+    }
     if (NetworkStatus.online.value && currentUser != null && currentUser!.id.isNotEmpty) {
       SocketService.connect(userId: currentUser!.id);
     }
@@ -1071,6 +1129,7 @@ class ChatProvider extends ChangeNotifier {
     selectedConversation = null;
     _replaceMessages([]);
     conversations = [];
+    friendAvatarUrls = const [];
     notifyListeners();
   }
 
@@ -1128,6 +1187,16 @@ class ChatProvider extends ChangeNotifier {
           notifyListeners();
         }
       }
+      final cachedFriendsStr = prefs.getString('cached_friends_$userId');
+      if (cachedFriendsStr != null && cachedFriendsStr.isNotEmpty) {
+        try {
+          final decodedFriends = jsonDecode(cachedFriendsStr);
+          if (decodedFriends is List) {
+            updateFriendAvatars(decodedFriends);
+          }
+        } catch (_) {}
+      }
+      _warmVisibleAvatars();
     } catch (_) {}
   }
 
@@ -1244,6 +1313,7 @@ class ChatProvider extends ChangeNotifier {
         // 🛡️ BẢO VỆ: Nếu đã có danh sách cuộc trò chuyện mà kết quả mới rỗng, không xóa mất giao diện của người dùng!
         if (deduplicated.isNotEmpty || conversations.isEmpty) {
           conversations = deduplicated;
+          _warmVisibleAvatars();
           try {
             final prefs = await SharedPreferences.getInstance();
             _sharedPreferences = prefs;

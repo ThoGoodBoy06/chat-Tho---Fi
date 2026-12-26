@@ -2,7 +2,7 @@ use super::*;
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const PROFILE: &str = r#"json_build_object('id',id,'username',username,'fullName',"fullName",'email',email,'phone',phone,'role',role,'status',status,'bio',bio,'tokenVersion',"tokenVersion",'isBlocked',"isBlocked",'isOnline',"isOnline",'lastActive',"lastActive" AT TIME ZONE 'UTC','createdAt',"createdAt" AT TIME ZONE 'UTC','updatedAt',"updatedAt" AT TIME ZONE 'UTC','avatar','/api/users/'||id||'/avatar','coverPhoto','/api/users/'||id||'/cover')"#;
+const PROFILE: &str = r#"json_build_object('id',id,'username',username,'fullName',"fullName",'email',email,'phone',phone,'role',role,'status',status,'bio',bio,'tokenVersion',"tokenVersion",'isBlocked',"isBlocked",'isOnline',"isOnline",'lastActive',"lastActive" AT TIME ZONE 'UTC','createdAt',"createdAt" AT TIME ZONE 'UTC','updatedAt',"updatedAt" AT TIME ZONE 'UTC','avatar',CASE WHEN trim(coalesce(avatar,''))<>'' THEN '/api/users/'||id||'/avatar?v='||coalesce(floor(extract(epoch from "updatedAt")*1000)::bigint,0) END,'coverPhoto',CASE WHEN trim(coalesce("coverPhoto",''))<>'' THEN '/api/users/'||id||'/cover?v='||coalesce(floor(extract(epoch from "updatedAt")*1000)::bigint,0) END)"#;
 pub fn get(v: &Value, k: &str) -> String {
     v[k].as_str().unwrap_or("").trim().to_owned()
 }

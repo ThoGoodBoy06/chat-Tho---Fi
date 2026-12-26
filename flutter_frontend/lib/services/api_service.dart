@@ -61,6 +61,7 @@ class ApiService {
 
   // Reuse connections across requests, particularly on Android and iOS.
   static http.Client _client = http.Client();
+  static http.Client get httpClient => _client;
 
   @visibleForTesting
   static void setClientForTesting(http.Client client) {
@@ -390,8 +391,28 @@ class ApiService {
     return [];
   }
 
+  static Future<List<dynamic>> getCachedFriends(String userId) async {
+    if (userId.isEmpty) return const [];
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('cached_friends_$userId');
+      if (raw == null || raw.isEmpty) return const [];
+      final decoded = jsonDecode(raw);
+      if (decoded is List) return decoded;
+    } catch (_) {}
+    return const [];
+  }
+
+  static Future<void> cacheFriends(String userId, List<dynamic> friends) async {
+    if (userId.isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('cached_friends_$userId', jsonEncode(friends));
+    } catch (_) {}
+  }
+
   // Get accepted friends only (Danh bạ bạn bè thực sự đã kết bạn)
-  static Future<List<dynamic>> getFriends() async {
+  static Future<List<dynamic>> getFriends({String? cacheUserId}) async {
     try {
       final headers = await _getHeaders();
       final response = await _client.get(
@@ -400,14 +421,24 @@ class ApiService {
       ).timeout(const Duration(seconds: 30));
       if (response.statusCode == 200) {
         final decoded = jsonDecode(response.body);
+        List<dynamic>? list;
         if (decoded is Map<String, dynamic> && decoded['data'] is List) {
-          return decoded['data'] as List<dynamic>;
+          list = decoded['data'] as List<dynamic>;
         } else if (decoded is List) {
-          return decoded as List<dynamic>;
+          list = decoded;
+        }
+        if (list != null) {
+          if (cacheUserId != null && cacheUserId.isNotEmpty) {
+            await cacheFriends(cacheUserId, list);
+          }
+          return list;
         }
       }
     } catch (e) {
       debugPrint('⚠️ Error ApiService.getFriends: $e');
+    }
+    if (cacheUserId != null && cacheUserId.isNotEmpty) {
+      return getCachedFriends(cacheUserId);
     }
     return [];
   }

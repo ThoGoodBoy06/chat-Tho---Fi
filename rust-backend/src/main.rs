@@ -31,6 +31,7 @@ use std::{env, sync::Arc, time::Duration};
 struct App {
     push: push::Sender,
     news: news::Cache,
+    photos: profile::PhotoCache,
     started: std::time::Instant,
     http: reqwest::Client,
     calls: calls::Calls,
@@ -236,6 +237,7 @@ async fn main() {
     let a = Arc::new(App {
         push: Default::default(),
         news: Default::default(),
+        photos: Default::default(),
         started: std::time::Instant::now(),
         http: reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())

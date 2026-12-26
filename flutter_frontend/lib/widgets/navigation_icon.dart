@@ -18,15 +18,23 @@ class NavigationIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = IconTheme.of(context);
-    final reduced = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    final duration = Duration(milliseconds: reduced ? 0 : 220);
-    return AnimatedSlide(duration: duration, curve: Curves.easeOutCubic,
-      offset: selected ? const Offset(0, -0.08) : Offset.zero,
-      child: AnimatedScale(duration: duration, curve: Curves.easeOutBack,
-        scale: selected ? 1.12 : 1,
-        child: Image.asset(assets[index], scale: 1, width: size ?? theme.size ?? 24,
-      height: size ?? theme.size ?? 24, color: color ?? theme.color,
-      colorBlendMode: BlendMode.srcIn, excludeFromSemantics: true,
-      filterQuality: FilterQuality.medium)));
+    final reduced = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final duration = Duration(milliseconds: reduced ? 0 : 160);
+    final iconSize = size ?? theme.size ?? 23;
+    return AnimatedScale(
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      scale: selected ? 1.06 : 1.0,
+      child: Image.asset(
+        assets[index],
+        scale: 1,
+        width: iconSize,
+        height: iconSize,
+        color: color ?? theme.color,
+        colorBlendMode: BlendMode.srcIn,
+        excludeFromSemantics: true,
+        filterQuality: FilterQuality.medium,
+      ),
+    );
   }
 }

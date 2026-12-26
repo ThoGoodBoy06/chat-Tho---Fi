@@ -74,6 +74,25 @@ function isAppAsset(path) {
     /^\/(?:ringtone|tuttut|amthanhtinnhan|amthanhtat)\.mp3$/.test(path);
 }
 
+const AVATAR_CACHE_NAME = 'chat-thofi-avatars-v1';
+const MAX_CACHED_AVATARS = 150;
+
+function isAvatarOrCover(url) {
+  const isKnownOrigin = url.origin === self.location.origin ||
+    url.hostname === 'chat-tho-fi-vn-9s8u.onrender.com';
+  return isKnownOrigin && /^\/api\/users\/[^/]+\/(?:avatar|cover)$/.test(url.pathname);
+}
+
+async function trimAvatarCache(cache) {
+  try {
+    const keys = await cache.keys();
+    if (keys.length > MAX_CACHED_AVATARS) {
+      const excess = keys.length - MAX_CACHED_AVATARS;
+      for (let i = 0; i < excess; i++) await cache.delete(keys[i]);
+    }
+  } catch (_) {}
+}
+
 function isCacheableExternal(url) {
   const host = url.hostname;
   return host === 'fonts.googleapis.com' ||
@@ -88,6 +107,27 @@ self.addEventListener('fetch', event => {
 
   // Private uploads, API, media proxies, push workers and range requests remain under browser control.
   if (request.method !== 'GET' || request.headers.has('range')) return;
+
+  // Stale-While-Revalidate cache for user avatars/covers so startup paints photos instantly.
+  if (isAvatarOrCover(url)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(AVATAR_CACHE_NAME);
+      const cached = await cache.match(request);
+      const revalidate = fetch(request).then(async response => {
+        if (response.ok) {
+          await cache.put(request, response.clone());
+          trimAvatarCache(cache);
+        }
+        return response;
+      }).catch(() => null);
+      if (cached) {
+        event.waitUntil(revalidate);
+        return cached;
+      }
+      return (await revalidate) || Response.error();
+    })());
+    return;
+  }
 
   // External core assets: Google Fonts, remote CanvasKit, CDN libraries
   if (url.origin !== self.location.origin) {
