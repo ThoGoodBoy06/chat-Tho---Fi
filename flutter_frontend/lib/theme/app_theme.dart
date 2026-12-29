@@ -65,8 +65,9 @@ class AppTheme {
       iconButtonTheme: IconButtonThemeData(
           style: IconButton.styleFrom(minimumSize: const Size(48, 48))),
       navigationBarTheme: NavigationBarThemeData(
-          height: 60,
+          height: 56,
           elevation: 0,
+          labelPadding: const EdgeInsets.only(top: 1),
           surfaceTintColor: Colors.transparent,
           backgroundColor: scheme.surface,
           indicatorColor: Colors.transparent,

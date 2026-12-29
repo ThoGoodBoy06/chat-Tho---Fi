@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../utils/web_utils.dart' as web_utils;
 
 class ThemeProvider extends ChangeNotifier {
   static const String _keyDarkMode = 'is_dark_mode';
@@ -17,6 +18,7 @@ class ThemeProvider extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       _isDarkMode = prefs.getBool(_keyDarkMode) ?? false;
+      web_utils.syncWebThemeColor(_isDarkMode);
       notifyListeners();
     } catch (e) {
       debugPrint('Error loading theme preference: $e');
@@ -25,6 +27,7 @@ class ThemeProvider extends ChangeNotifier {
 
   Future<void> toggleDarkMode(bool value) async {
     _isDarkMode = value;
+    web_utils.syncWebThemeColor(_isDarkMode);
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();

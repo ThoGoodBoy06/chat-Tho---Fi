@@ -30,3 +30,17 @@ bool canInstallPwa() {
   } catch (_) {}
   return false;
 }
+
+void syncWebThemeColor(bool isDark) {
+  try {
+    if (js.context.hasProperty('syncAppThemeColor')) {
+      js.context.callMethod('syncAppThemeColor', [isDark]);
+      return;
+    }
+    final color = isDark ? '#0F172A' : '#FFFFFF';
+    html.document.documentElement?.style.backgroundColor = color;
+    html.document.body?.style.backgroundColor = color;
+    final meta = html.document.querySelector('meta[name="theme-color"]');
+    meta?.setAttribute('content', color);
+  } catch (_) {}
+}

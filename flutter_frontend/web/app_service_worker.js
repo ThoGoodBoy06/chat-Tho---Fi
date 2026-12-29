@@ -3,7 +3,7 @@
 // Filled from release content, so a changed bundle always gets a fresh cache.
 const CACHE_NAME = 'chat-thofi-assets-__APP_BUILD_VERSION__';
 const APP_SHELL = [
-  '/index.html',
+  '/',
   '/manifest.json',
   '/flash_search.js',
   '/flash_search.wasm',
@@ -18,7 +18,7 @@ const APP_SHELL = [
   '/apple-touch-icon.png'
 ];
 
-const canvasKitVariant = new URL(self.location.href).searchParams.get('canvaskit');
+const canvasKitVariant = new URL(self.location.href || self.location.origin).searchParams.get('canvaskit');
 const canvasKitDirectories = {
   full: '/canvaskit/',
   chromium: '/canvaskit/chromium/',
@@ -29,24 +29,38 @@ if (Object.prototype.hasOwnProperty.call(canvasKitDirectories, canvasKitVariant)
   APP_SHELL.push(directory + 'canvaskit.js', directory + 'canvaskit.wasm');
 }
 
+function cleanResponse(response) {
+  if (!response.redirected) return response;
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers
+  });
+}
+
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
+    // Verify the new app shell root is reachable before committing a new SW install;
+    // otherwise abort so an offline device keeps its working previous cache.
+    const rootResponse = await fetch('/', {cache: 'no-cache'});
+    if (!rootResponse.ok) throw new Error('App shell unavailable');
+    await cache.put('/', cleanResponse(rootResponse.clone()));
     // Load the generated list of bundled fonts and local assets.
     // API responses and personal uploads are deliberately absent from this list.
-    let urls = [...APP_SHELL];
+    let urls = APP_SHELL.filter(url => url !== '/');
     try {
       const manifest = await fetch('/offline-assets.json', {cache: 'no-cache'});
       if (manifest.ok) {
         const assets = await manifest.json();
-        urls = [...new Set([...APP_SHELL, ...assets.filter(url => isAppAsset(new URL(url, self.location.origin).pathname))])];
+        urls = [...new Set([...urls, ...assets.filter(url => isAppAsset(new URL(url, self.location.origin).pathname))])];
       }
     } catch (_) {}
     for (let index = 0; index < urls.length; index += 3) {
       await Promise.all(urls.slice(index, index + 3).map(async url => {
         try {
           const response = await fetch(url, {cache: 'no-cache'});
-          if (response.ok) await cache.put(url, response);
+          if (response.ok) await cache.put(url, cleanResponse(response));
         } catch (_) {}
       }));
     }
@@ -121,7 +135,7 @@ self.addEventListener('fetch', event => {
         return response;
       }).catch(() => null);
       if (cached) {
-        event.waitUntil(revalidate);
+        if (event.waitUntil) event.waitUntil(revalidate);
         return cached;
       }
       return (await revalidate) || Response.error();
@@ -149,18 +163,23 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Navigation requests: index.html
+  // Navigation requests: prefer fresh network HTML (with 1800ms offline/slow-network fallback)
+  // and store under '/' (non-redirected) so Cloudflare Pages /index.html -> / redirects never break Safari.
   if (request.mode === 'navigate' && (url.pathname === '/' || url.pathname === '/index.html')) {
     const cache = caches.open(CACHE_NAME);
-    const saved = cache.then(c => c.match('/index.html')).catch(() => null);
+    const saved = cache.then(async c => (await c.match('/')) || (await c.match('/index.html'))).catch(() => null);
     const network = fetch(request, {cache: 'no-cache'}).catch(() => null);
-    event.waitUntil(network.then(async response => {
-      if (response?.ok) { const copy = response.clone(); await (await cache).put('/index.html', copy); }
-    }).catch(() => {}));
+    const persist = network.then(async response => {
+      if (response?.ok) {
+        const clean = cleanResponse(response.clone());
+        await (await cache).put('/', clean);
+      }
+    }).catch(() => {});
+    if (event.waitUntil) event.waitUntil(persist);
     event.respondWith((async () => {
-      const fallback = saved.then(page => page && new Promise(resolve => setTimeout(() => resolve(page), 400)));
+      const fallback = saved.then(page => page && new Promise(resolve => setTimeout(() => resolve(page), 1800)));
       const first = await Promise.race([network, fallback]);
-      if (first?.ok) return first;
+      if (first?.ok) return cleanResponse(first);
       return (await saved) || (await network) || Response.error();
     })());
     return;

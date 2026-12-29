@@ -19,7 +19,7 @@
   "prefer_related_applications": false,
   "orientation": "portrait",
   "background_color": "#FFFFFF",
-  "theme_color": "#007AFF",
+  "theme_color": "#FFFFFF",
   "shortcuts": [
     {
       "name": "Tin nhắn mới",

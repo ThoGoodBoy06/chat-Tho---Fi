@@ -22,8 +22,8 @@ function harness(version = 'release-a', stores = new Map()) {
     },
   };
   vm.runInNewContext(workerSource.replaceAll('__APP_BUILD_VERSION__', version), {
-    self: {location: {origin: 'https://app.test'}, clients: {claim: async () => {}}, skipWaiting: async () => {}, addEventListener: (name, handler) => handlers[name] = handler},
-    caches, URL, Response,
+    self: {location: {origin: 'https://app.test', href: 'https://app.test/app_service_worker.js?shell=3'}, clients: {claim: async () => {}}, skipWaiting: async () => {}, addEventListener: (name, handler) => handlers[name] = handler},
+    caches, URL, Response, setTimeout,
     fetch: async request => { calls.push(key(request)); if (offline) throw Error('offline'); return new Response(key(request).endsWith('/offline-assets.json') ? JSON.stringify(['/canvaskit/canvaskit.wasm', '/assets/FontManifest.json', '/assets/assets/fonts/Inter-Regular.ttf']) : 'asset ' + version, {status}); },
   });
   return {
@@ -34,20 +34,21 @@ function harness(version = 'release-a', stores = new Map()) {
     request: async (url, {mode = 'cors', range = false, method = 'GET'} = {}) => {
       let response;
       const request = {url: new URL(url, 'https://app.test').href, method, mode, headers: new Headers(range ? {range: 'bytes=0-10'} : {})};
-      handlers.fetch({request, respondWith: result => response = result});
+      handlers.fetch({request, waitUntil: () => {}, respondWith: result => response = result});
       return response;
     },
   };
 }
 
-test('warm assets are reused without repeat background downloads', async () => {
-  const app = harness();
-  for (const asset of ['/main.dart.js?v=one', '/canvaskit/canvaskit.wasm', '/assets/assets/fonts/NotoColorEmoji.ttf']) {
+test('warm assets are reused without repeat background downloads and mismatched versions bypass stale cache', async () => {
+  const app = harness('release-a');
+  for (const asset of ['/main.dart.js?v=release-a', '/canvaskit/canvaskit.wasm', '/assets/assets/fonts/NotoColorEmoji.ttf']) {
     assert.equal((await app.request(asset)).status, 200);
     assert.equal((await app.request(asset)).status, 200);
   }
   assert.equal(app.calls.length, 3);
-  await app.request('/main.dart.js?v=two');
+  // Requesting a different release version bypasses old cache so browser fetches fresh bundle.
+  assert.equal(await app.request('/main.dart.js?v=release-b'), undefined);
   assert.equal(app.calls.length, 3);
 });
 
@@ -85,11 +86,11 @@ test('new releases replace only owned old caches and never reuse old assets', as
 });
 
 test('failed asset responses do not poison the cache', async () => {
-  const app = harness();
+  const app = harness('release-a');
   app.status(503);
-  assert.equal((await app.request('/main.dart.js?v=one')).status, 503);
+  assert.equal((await app.request('/main.dart.js?v=release-a')).status, 503);
   app.status(200);
-  assert.equal((await app.request('/main.dart.js?v=one')).status, 200);
+  assert.equal((await app.request('/main.dart.js?v=release-a')).status, 200);
   assert.equal(app.calls.length, 2);
 });
 

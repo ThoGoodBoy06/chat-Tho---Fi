@@ -318,6 +318,7 @@ async fn main() {
                     .precompressed_br()
                     .precompressed_gzip(),
             )
+            .layer(axum::middleware::from_fn(static_cache_headers))
             .with_state(a.clone()),
         a.clone(),
     );
@@ -328,8 +329,52 @@ async fn main() {
             .unwrap();
     axum::serve(listener, app).await.unwrap();
 }
+fn static_cache_control_for(path: &str) -> &'static str {
+    if matches!(
+        path,
+        "/" | "/index.html"
+            | "/release.json"
+            | "/app_service_worker.js"
+            | "/firebase-messaging-sw.js"
+            | "/flutter_bootstrap.js"
+            | "/manifest.json"
+            | "/offline-assets.json"
+    ) {
+        "no-cache, must-revalidate"
+    } else {
+        "public, max-age=0, must-revalidate"
+    }
+}
+async fn static_cache_headers(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = req.uri().path().to_string();
+    let mut res = next.run(req).await;
+    if !res.headers().contains_key(axum::http::header::CACHE_CONTROL)
+        && !path.starts_with("/api/")
+        && !path.starts_with("/socket.io")
+        && !path.starts_with("/uploads/")
+    {
+        res.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static(static_cache_control_for(&path)),
+        );
+    }
+    res
+}
 fn sqlx_time() -> String {
     chrono::Utc::now().to_rfc3339()
+}
+#[test]
+fn pwa_shell_never_heuristically_cached() {
+    for p in ["/", "/index.html", "/release.json", "/app_service_worker.js", "/manifest.json"] {
+        assert_eq!(static_cache_control_for(p), "no-cache, must-revalidate");
+    }
+    assert_eq!(
+        static_cache_control_for("/main.dart.js"),
+        "public, max-age=0, must-revalidate"
+    );
 }
 #[test]
 fn bounded_search_only() {

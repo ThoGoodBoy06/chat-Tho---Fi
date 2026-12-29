@@ -85,9 +85,9 @@ void main() {
 
     // Anchored flush to bottom edge (844.0) with no SafeArea gap underneath!
     expect(navRect.bottom, closeTo(844.0, 0.5));
-    // Standard 60px bar height + 34px iPhone home indicator inset = 94px total.
-    expect(navWidget.height, 60);
-    expect(navRect.height, closeTo(94.0, 1.0));
+    // Compact 56px bar height + 34px iPhone home indicator inset = 90px total.
+    expect(navWidget.height, 56);
+    expect(navRect.height, closeTo(90.0, 1.0));
     expect(navWidget.indicatorColor, Colors.transparent);
     expect(tester.takeException(), isNull);
 

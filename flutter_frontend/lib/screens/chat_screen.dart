@@ -7479,7 +7479,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
       ),
       child: NavigationBarTheme(
         data: NavigationBarTheme.of(context).copyWith(
-          height: 60,
+          height: 56,
+          labelPadding: const EdgeInsets.only(top: 1),
           indicatorColor: Colors.transparent,
           overlayColor: WidgetStateProperty.all(scheme.primary.withOpacity(0.06)),
           iconTheme: WidgetStateProperty.resolveWith((states) => IconThemeData(
@@ -7501,7 +7502,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
           )),
         ),
         child: NavigationBar(
-          height: 60,
+          height: 56,
+          labelPadding: const EdgeInsets.only(top: 1),
           elevation: 0,
           selectedIndex: _currentTabIndex,
           backgroundColor: scheme.surface,

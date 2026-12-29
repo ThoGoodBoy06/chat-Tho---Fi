@@ -47,8 +47,6 @@
       }
       async function cleanStaleCachesIfNeeded() {
         if (!('caches' in window) || navigator.onLine === false) return;
-        const active = navigator.serviceWorker?.controller;
-        if (!active || new URL(active.scriptURL).searchParams.get('shell') === '2') return;
         const names = await caches.keys();
         const staleNames = names.filter(function (name) {
           return (name.startsWith('chat-thofi-assets-') || name === 'flutter-app-cache') &&
@@ -94,10 +92,28 @@
   <!-- PWA Standalone Meta Tags (iOS & Android) -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="FlashChat">
-  <meta name="theme-color" content="#007AFF">
+  <meta name="theme-color" content="#FFFFFF" id="app-theme-color">
   <meta name="application-name" content="FlashChat">
+  <script>
+    (function () {
+      function syncAppThemeColor(isDark) {
+        var color = isDark ? '#0F172A' : '#FFFFFF';
+        try {
+          document.documentElement.style.backgroundColor = color;
+          if (document.body) document.body.style.backgroundColor = color;
+          var meta = document.getElementById('app-theme-color') || document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', color);
+        } catch (_) {}
+      }
+      window.syncAppThemeColor = syncAppThemeColor;
+      try {
+        var storedDark = localStorage.getItem('flutter.is_dark_mode') === 'true' || localStorage.getItem('flutter.isDarkMode') === 'true';
+        syncAppThemeColor(storedDark);
+      } catch (_) {}
+    })();
+  </script>
 
   <!-- Icons -->
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -178,7 +194,7 @@
         var hasBottomBar = (type === 'chats' || type === 'contacts') && window.innerWidth < 900;
         var hasTopBar = (type === 'chats' || type === 'contacts');
         el.style.top = hasTopBar ? 'calc(56px + env(safe-area-inset-top, 0px))' : '0';
-        el.style.bottom = hasBottomBar ? 'calc(60px + env(safe-area-inset-bottom, 0px))' : '0';
+        el.style.bottom = hasBottomBar ? 'calc(56px + env(safe-area-inset-bottom, 0px))' : '0';
         if (isDark) el.classList.add('sk-dark'); else el.classList.remove('sk-dark');
 
         var html = '';
@@ -598,6 +614,7 @@
 
     html,
     body {
+      background-color: #FFFFFF;
       touch-action: manipulation;
       position: fixed;
       top: 0;
@@ -609,6 +626,14 @@
       -moz-osx-font-smoothing: grayscale;
       text-rendering: optimizeLegibility;
       font-family: "Roboto", sans-serif;
+    }
+
+    @media (display-mode: standalone), (display-mode: fullscreen) {
+      html,
+      body {
+        height: 100vh;
+        bottom: auto;
+      }
     }
 
     #loading-screen {
@@ -2917,9 +2942,10 @@
             const variant = new URL(canvasKit.name).pathname.split('/')[2];
             workerUrl.searchParams.set('canvaskit', variant === 'canvaskit.wasm' ? 'full' : variant);
           }
-          workerUrl.searchParams.set('shell', '2');
-          navigator.serviceWorker.register(workerUrl, {updateViaCache: 'none'}).then(function () {
+          workerUrl.searchParams.set('shell', '3');
+          navigator.serviceWorker.register(workerUrl, {updateViaCache: 'none'}).then(function (reg) {
             console.log('[PWA] Service Worker đăng ký thành công cho PWA');
+            if (reg && typeof reg.update === 'function') reg.update().catch(function () {});
           }).catch(function (err) {
             console.warn('[PWA] Service Worker registration failed:', err);
           });
@@ -3553,39 +3579,80 @@
       const pageVersion = '__APP_BUILD_VERSION__';
       let checking = false;
       let lastCheck = 0;
-      function showUpdate(version) {
-        if (document.getElementById('app-update-banner')) return;
-        const banner = document.createElement('button');
-        banner.id = 'app-update-banner';
-        banner.type = 'button';
-        banner.textContent = 'Đã có bản mới · Bấm để cập nhật';
-        banner.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top,0px) + 12px);left:50%;transform:translateX(-50%);z-index:2147483647;max-width:calc(100% - 24px);padding:12px 18px;border:1px solid #bfd4ff;border-radius:16px;background:#0068ff;color:white;font:600 14px Roboto,sans-serif;box-shadow:0 6px 24px #003b9140;cursor:pointer;';
+      try {
+        const currentUrl = new URL(location.href);
+        if (currentUrl.searchParams.get('app_update') === pageVersion && typeof history !== 'undefined' && history.replaceState) {
+          currentUrl.searchParams.delete('app_update');
+          history.replaceState(null, '', currentUrl.pathname + currentUrl.search + currentUrl.hash);
+        }
+      } catch (_) {}
+      async function purgeStaleCodeCaches(targetVersion) {
+        // Only replace cached public app code. Keep sessions, avatars, chats and uploads.
+        if (!('caches' in window)) return;
+        for (const name of await caches.keys()) {
+          if (!name.startsWith('chat-thofi-assets-') && name !== 'flutter-app-cache') continue;
+          if (name === 'chat-thofi-assets-' + targetVersion) continue;
+          const cache = await caches.open(name);
+          for (const request of await cache.keys()) {
+            const path = new URL(request.url).pathname;
+            if (path === '/' || /^\/(?:index\.html|main\.dart\.js|flutter_bootstrap\.js|webrtc_audio_helper\.js|web_notifications\.js|app_fonts\.css|assets\/FontManifest\.json|assets\/AssetManifest\.(?:json|bin))$/.test(path)) {
+              await cache.delete(request);
+            }
+          }
+        }
+      }
+      async function applyUpdate(targetVersion, skipVerify) {
+        let nextVersion = targetVersion;
+        if (!skipVerify) {
+          const response = await fetch('/release.json?refresh=' + Date.now(), {cache:'no-store'});
+          if (!response.ok) throw Error('Offline');
+          const release = await response.json();
+          if (!/^[a-f0-9]{16}$/.test(release.version)) throw Error('Invalid release');
+          nextVersion = release.version;
+        }
+        await purgeStaleCodeCaches(nextVersion);
+        if ('serviceWorker' in navigator) {
+          try {
+            const registration = await navigator.serviceWorker.getRegistration('/');
+            if (registration) await registration.update();
+          } catch (_) {}
+        }
+        const url = new URL(location.href);
+        url.searchParams.set('app_update', nextVersion);
+        location.replace(url.href);
+      }
+      function canAutoUpdate(version) {
+        try {
+          if (typeof sessionStorage === 'undefined') return false;
+          if (window._isInCall) return false;
+          if (sessionStorage.getItem('app_auto_updated_to') === version) return false;
+          if (new URL(location.href).searchParams.get('app_update') === version) return false;
+          return true;
+        } catch (_) {
+          return false;
+        }
+      }
+      function showUpdate(version, autoApplying) {
+        let banner = document.getElementById('app-update-banner');
+        if (!banner) {
+          banner = document.createElement('button');
+          banner.id = 'app-update-banner';
+          banner.type = 'button';
+          banner.style.cssText = 'position:fixed;top:calc(env(safe-area-inset-top,0px) + 12px);left:50%;transform:translateX(-50%);z-index:2147483647;max-width:calc(100% - 24px);padding:12px 18px;border:1px solid #bfd4ff;border-radius:16px;background:#0068ff;color:white;font:600 14px Roboto,sans-serif;box-shadow:0 6px 24px #003b9140;cursor:pointer;';
+          document.body.appendChild(banner);
+        }
+        banner.disabled = !!autoApplying;
+        banner.textContent = autoApplying ? 'Đang cập nhật phiên bản mới…' : 'Đã có bản mới · Bấm để cập nhật';
         banner.onclick = async function () {
           banner.disabled = true;
           banner.textContent = 'Đang cập nhật…';
           try {
-            const response = await fetch('/release.json?refresh=' + Date.now(), {cache:'no-store'});
-            if (!response.ok) throw Error('Offline');
-            const release = await response.json();
-            if (!/^[a-f0-9]{16}$/.test(release.version)) throw Error('Invalid release');
-            // Only replace cached public app code. Keep sessions, chats and uploads.
-            if ('caches' in window) for (const name of await caches.keys()) {
-              if (!name.startsWith('chat-thofi-assets-') && name !== 'flutter-app-cache') continue;
-              if (name === 'chat-thofi-assets-' + release.version) continue;
-              const cache = await caches.open(name);
-              for (const request of await cache.keys()) {
-                if (/^\/(?:index\.html|main\.dart\.js|flutter_bootstrap\.js|webrtc_audio_helper\.js|web_notifications\.js|app_fonts\.css|assets\/FontManifest\.json|assets\/AssetManifest\.(?:json|bin))$/.test(new URL(request.url).pathname)) await cache.delete(request);
-              }
-            }
-            const url = new URL(location.href);
-            url.searchParams.set('app_update', release.version);
-            location.replace(url.href);
+            await applyUpdate(version, false);
           } catch (_) {
             banner.disabled = false;
             banner.textContent = 'Chưa có mạng · Bấm để thử cập nhật lại';
           }
         };
-        document.body.appendChild(banner);
       }
       async function check() {
         if (checking || navigator.onLine === false || document.hidden || Date.now() - lastCheck < 30000) return;
@@ -3595,18 +3662,26 @@
         try {
           const response = await fetch('/release.json?update=' + Date.now(), {cache:'no-store',signal:controller.signal});
           const release = response.ok ? await response.json() : null;
-          if (release && /^[a-f0-9]{16}$/.test(release.version) && release.version !== pageVersion) showUpdate(release.version);
+          if (release && /^[a-f0-9]{16}$/.test(release.version) && release.version !== pageVersion) {
+            if (canAutoUpdate(release.version)) {
+              try { sessionStorage.setItem('app_auto_updated_to', release.version); } catch (_) {}
+              showUpdate(release.version, true);
+              await applyUpdate(release.version, true);
+              return;
+            }
+            showUpdate(release.version, false);
+          }
           if ('serviceWorker' in navigator) {
             const registration = await navigator.serviceWorker.getRegistration('/');
             if (registration) registration.update().catch(function () {});
           }
         } catch (_) {} finally {clearTimeout(timer);checking = false;}
       }
-      window.addEventListener('pageshow', function (e) { if (e.persisted) check(); });
-      window.addEventListener('online', function () {lastCheck = 0;check();});
-      document.addEventListener('visibilitychange', check);
+      window.addEventListener('pageshow', function (e) { if (!e || e.persisted) return check(); });
+      window.addEventListener('online', function () {lastCheck = 0;return check();});
+      document.addEventListener('visibilitychange', function () { if (!document.hidden) return check(); });
       setInterval(check, 5 * 60 * 1000);
-      setTimeout(check, 4000);
+      setTimeout(check, 800);
     })();
   </script>
 
