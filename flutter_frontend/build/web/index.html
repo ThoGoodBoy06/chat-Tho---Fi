@@ -17,15 +17,15 @@
   <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 
   <!-- High Priority Preloads & Early Parallel Engine Boot -->
-  <link rel="preload" href="/flutter_bootstrap.js?v=ef1ab7c81468ed35" as="script" fetchpriority="high">
   <link rel="preload" href="/tho_fi_logo_web.webp" as="image" fetchpriority="low">
   <style>body, button, input, textarea, select { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }</style>
   <script id="app-code-loader">
     // Start downloading main.dart.js and CanvasKit WASM from <head> in parallel
     // with HTML parsing, while still safely purging stale SW caches on upgrades.
     (async function () {
-      const version = 'ef1ab7c81468ed35';
-      const corePaths = new Set(['/main.dart.js', '/flutter_bootstrap.js', '/webrtc_audio_helper.js', '/web_notifications.js', '/app_fonts.css', '/assets/FontManifest.json', '/assets/AssetManifest.json', '/assets/AssetManifest.bin']);
+      const version = '8694dfc5582cb9fb';
+      const corePaths = new Set(['/', '/index.html', '/main.dart.js', '/flutter_bootstrap.js', '/webrtc_audio_helper.js', '/web_notifications.js', '/app_fonts.css', '/assets/FontManifest.json', '/assets/AssetManifest.json', '/assets/AssetManifest.bin']);
+      let releaseVerified = false;
       if (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller) {
         const preloadMain = document.createElement('link');
         preloadMain.rel = 'preload';
@@ -34,40 +34,107 @@
         preloadMain.href = '/main.dart.js?v=' + version;
         document.head.appendChild(preloadMain);
 
-        // Use the same CanvasKit variant as the Flutter bootstrap.
-        const hasChromiumCanvasKit = navigator.vendor === 'Google Inc.' &&
-          typeof ImageDecoder !== 'undefined' && typeof Intl.v8BreakIterator !== 'undefined' &&
-          typeof Intl.Segmenter !== 'undefined';
-        const preloadCanvasKit = document.createElement('link');
-        preloadCanvasKit.rel = 'preload';
-        preloadCanvasKit.as = 'fetch';
-        preloadCanvasKit.crossOrigin = 'anonymous';
-        preloadCanvasKit.href = '/canvaskit/' + (hasChromiumCanvasKit ? 'chromium/' : '') + 'canvaskit.wasm';
-        document.head.appendChild(preloadCanvasKit);
+        // WebKit does not reuse <link rel="preload" as="fetch"> for window.fetch()
+        // regardless of crossorigin, causing a duplicate 7.3 MB canvaskit.wasm download.
+        // Only preload canvaskit.wasm on non-WebKit engines where crossorigin="anonymous" matches.
+        const isWebKit = navigator.vendor === 'Apple Computer, Inc.' || /iPad|iPhone|iPod/.test(navigator.userAgent || '');
+        if (!isWebKit) {
+          // Use the same CanvasKit variant as the Flutter bootstrap.
+          const hasChromiumCanvasKit = navigator.vendor === 'Google Inc.' &&
+            typeof ImageDecoder !== 'undefined' && typeof Intl.v8BreakIterator !== 'undefined' &&
+            typeof Intl.Segmenter !== 'undefined';
+          const preloadCanvasKit = document.createElement('link');
+          preloadCanvasKit.rel = 'preload';
+          preloadCanvasKit.as = 'fetch';
+          preloadCanvasKit.crossOrigin = 'anonymous';
+          preloadCanvasKit.href = '/canvaskit/' + (hasChromiumCanvasKit ? 'chromium/' : '') + 'canvaskit.wasm';
+          document.head.appendChild(preloadCanvasKit);
+        }
       }
       async function cleanStaleCachesIfNeeded() {
-        if (!('caches' in window) || navigator.onLine === false) return;
+        if (!('caches' in window) || navigator.onLine === false) return false;
         const names = await caches.keys();
         const staleNames = names.filter(function (name) {
-          return (name.startsWith('chat-thofi-assets-') || name === 'flutter-app-cache') &&
+          return (name.startsWith('chat-thofi-assets-') || name === 'flutter-app-cache' || name === 'flutter-temp-cache') &&
             name !== 'chat-thofi-assets-' + version;
         });
-        if (!staleNames.length) return;
+        if (!staleNames.length) return false;
+        let deletedAny = false;
         const controller = new AbortController();
         const timer = setTimeout(function () { controller.abort(); }, 5000);
         try {
           const response = await fetch('/release.json?startup=' + version, {cache: 'no-store', signal: controller.signal});
           const release = response.ok ? await response.json() : null;
           if (release && release.version === version) {
+            releaseVerified = true;
             for (const name of staleNames) {
               const cache = await caches.open(name);
               for (const request of await cache.keys()) {
-                if (corePaths.has(new URL(request.url).pathname)) await cache.delete(request);
+                if (corePaths.has(new URL(request.url).pathname)) {
+                  const removed = await cache.delete(request);
+                  if (removed !== false) deletedAny = true;
+                }
               }
             }
           }
         } catch (_) { /* Offline startup retains its last complete cached code. */ }
         finally { clearTimeout(timer); }
+        return deletedAny;
+      }
+      async function verifyBootstrapOrHeal() {
+        const unreplacedTemplate = '__APP' + '_BUILD_VERSION__';
+        if (!version || version === unreplacedTemplate || navigator.onLine === false) return;
+        const builds = window._flutter && window._flutter.buildConfig && window._flutter.buildConfig.builds;
+        if (!Array.isArray(builds)) return;
+        const mainJsPaths = builds
+          .map(function (b) { return b && b.mainJsPath; })
+          .filter(function (p) { return typeof p === 'string'; });
+        if (!mainJsPaths.length) return;
+        const hasMatchingVersion = mainJsPaths.some(function (p) {
+          return p.indexOf('v=' + version) !== -1;
+        });
+        if (hasMatchingVersion) return;
+
+        const healKey = 'app_bootstrap_healed_to';
+        try {
+          if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(healKey) === version) return;
+        } catch (_) {}
+
+        if (!releaseVerified) {
+          const controller = new AbortController();
+          const timer = setTimeout(function () { controller.abort(); }, 5000);
+          try {
+            const response = await fetch('/release.json?heal=' + Date.now(), {cache: 'no-store', signal: controller.signal});
+            const release = response.ok ? await response.json() : null;
+            if (release && release.version === version) releaseVerified = true;
+          } catch (_) {}
+          finally { clearTimeout(timer); }
+        }
+        if (!releaseVerified) return;
+
+        if ('caches' in window) {
+          try {
+            for (const name of await caches.keys()) {
+              if (!name.startsWith('chat-thofi-assets-') && name !== 'flutter-app-cache' && name !== 'flutter-temp-cache') continue;
+              const cache = await caches.open(name);
+              for (const request of await cache.keys()) {
+                if (corePaths.has(new URL(request.url).pathname)) await cache.delete(request);
+              }
+            }
+          } catch (_) {}
+        }
+        if ('serviceWorker' in navigator) {
+          try {
+            const registration = await navigator.serviceWorker.getRegistration('/');
+            if (registration && typeof registration.update === 'function') await registration.update();
+          } catch (_) {}
+        }
+        try {
+          if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(healKey, version);
+        } catch (_) {}
+        const healUrl = new URL(location.href);
+        healUrl.searchParams.set('app_update', version);
+        location.replace(healUrl.href);
       }
       function loadScript(src, asyncLoad) {
         return new Promise(function (resolve, reject) {
@@ -79,11 +146,12 @@
           document.head.appendChild(script);
         });
       }
-      await cleanStaleCachesIfNeeded();
+      const cleanedStale = await cleanStaleCachesIfNeeded();
+      const freshSuffix = cleanedStale ? '&fresh=' + Date.now() : '';
       await Promise.all([
-        loadScript('/flutter_bootstrap.js?v=' + version, true),
-        loadScript('/web_notifications.js?v=' + version, true).catch(function (e) { console.warn('[App startup] web_notifications:', e); }),
-        loadScript('/webrtc_audio_helper.js?v=' + version, true).catch(function (e) { console.warn('[App startup] webrtc_audio_helper:', e); }),
+        loadScript('/flutter_bootstrap.js?v=' + version + freshSuffix, true).then(verifyBootstrapOrHeal),
+        loadScript('/web_notifications.js?v=' + version + freshSuffix, true).catch(function (e) { console.warn('[App startup] web_notifications:', e); }),
+        loadScript('/webrtc_audio_helper.js?v=' + version + freshSuffix, true).catch(function (e) { console.warn('[App startup] webrtc_audio_helper:', e); }),
       ]);
     })().catch(function (error) { console.error('[App startup]', error); });
   </script>
@@ -98,17 +166,33 @@
   <meta name="application-name" content="FlashChat">
   <script>
     (function () {
+      var lastIsDark = false;
+      function applyBodyBg(color) {
+        if (document.body) document.body.style.backgroundColor = color;
+      }
       function syncAppThemeColor(isDark) {
-        var color = isDark ? '#0F172A' : '#FFFFFF';
+        lastIsDark = !!isDark;
+        var color = lastIsDark ? '#0F172A' : '#FFFFFF';
         try {
+          document.documentElement.style.setProperty('--app-bg', color);
           document.documentElement.style.backgroundColor = color;
-          if (document.body) document.body.style.backgroundColor = color;
+          if (document.body) {
+            applyBodyBg(color);
+          } else if (!syncAppThemeColor._domListenerAdded) {
+            syncAppThemeColor._domListenerAdded = true;
+            document.addEventListener('DOMContentLoaded', function () {
+              applyBodyBg(lastIsDark ? '#0F172A' : '#FFFFFF');
+            }, {once: true});
+          }
           var meta = document.getElementById('app-theme-color') || document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute('content', color);
         } catch (_) {}
       }
       window.syncAppThemeColor = syncAppThemeColor;
       try {
+        if (window.navigator && window.navigator.standalone === true) {
+          document.documentElement.classList.add('pwa-standalone');
+        }
         var storedDark = localStorage.getItem('flutter.is_dark_mode') === 'true' || localStorage.getItem('flutter.isDarkMode') === 'true';
         syncAppThemeColor(storedDark);
       } catch (_) {}
@@ -601,6 +685,8 @@
       -webkit-user-select: none;
     }
 
+    flutter-view,
+    flutter-view canvas,
     flt-glass-pane,
     flt-scene-host,
     flt-glass-pane canvas {
@@ -614,13 +700,8 @@
 
     html,
     body {
-      background-color: #FFFFFF;
+      background-color: var(--app-bg, #FFFFFF);
       touch-action: manipulation;
-      position: fixed;
-      top: 0;
-      left: 0;
-      right: 0;
-      bottom: 0;
       -webkit-text-size-adjust: 100%;
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
@@ -631,9 +712,15 @@
     @media (display-mode: standalone), (display-mode: fullscreen) {
       html,
       body {
-        height: 100vh;
-        bottom: auto;
+        height: 100vh !important;
+        bottom: auto !important;
       }
+    }
+
+    html.pwa-standalone,
+    html.pwa-standalone body {
+      height: 100vh !important;
+      bottom: auto !important;
     }
 
     #loading-screen {
@@ -1924,7 +2011,7 @@
     window.openAiHistory = function () {
       console.log('🚀 openAiHistory called!');
       try {
-        const isDark = (document.body && document.body.classList.contains('dark')) || (localStorage.getItem('flutter.isDarkMode') === 'true');
+        const isDark = (document.body && document.body.classList.contains('dark')) || (localStorage.getItem('flutter.is_dark_mode') === 'true') || (localStorage.getItem('flutter.isDarkMode') === 'true');
         const panel = document.getElementById('ai-drawer-panel');
         const backdrop = document.getElementById('ai-drawer-backdrop');
         if (panel && backdrop) {
@@ -2942,7 +3029,7 @@
             const variant = new URL(canvasKit.name).pathname.split('/')[2];
             workerUrl.searchParams.set('canvaskit', variant === 'canvaskit.wasm' ? 'full' : variant);
           }
-          workerUrl.searchParams.set('shell', '3');
+          workerUrl.searchParams.set('shell', '4');
           navigator.serviceWorker.register(workerUrl, {updateViaCache: 'none'}).then(function (reg) {
             console.log('[PWA] Service Worker đăng ký thành công cho PWA');
             if (reg && typeof reg.update === 'function') reg.update().catch(function () {});
@@ -3576,7 +3663,7 @@
 
   <script id="app-update-manager">
     (function () {
-      const pageVersion = 'ef1ab7c81468ed35';
+      const pageVersion = '8694dfc5582cb9fb';
       let checking = false;
       let lastCheck = 0;
       try {
@@ -3617,6 +3704,9 @@
             if (registration) await registration.update();
           } catch (_) {}
         }
+        try {
+          if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('app_auto_updated_to', nextVersion);
+        } catch (_) {}
         const url = new URL(location.href);
         url.searchParams.set('app_update', nextVersion);
         location.replace(url.href);
@@ -3664,10 +3754,14 @@
           const release = response.ok ? await response.json() : null;
           if (release && /^[a-f0-9]{16}$/.test(release.version) && release.version !== pageVersion) {
             if (canAutoUpdate(release.version)) {
-              try { sessionStorage.setItem('app_auto_updated_to', release.version); } catch (_) {}
               showUpdate(release.version, true);
-              await applyUpdate(release.version, true);
-              return;
+              try {
+                await applyUpdate(release.version, true);
+                return;
+              } catch (_) {
+                showUpdate(release.version, false);
+                return;
+              }
             }
             showUpdate(release.version, false);
           }

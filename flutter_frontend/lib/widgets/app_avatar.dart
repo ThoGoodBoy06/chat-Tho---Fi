@@ -31,6 +31,7 @@ class AppAvatar extends StatelessWidget {
           child: child ??
               Icon(Icons.person_rounded, color: Colors.white, size: radius)),
     );
+    final showFallbackWhileLoading = child != null && !overlayChild;
     final photo = provider == null
         ? fallback
         : Image(
@@ -45,8 +46,34 @@ class AppAvatar extends StatelessWidget {
             height: size,
             fit: BoxFit.cover,
             gaplessPlayback: true,
-            frameBuilder: (_, image, frame, synchronous) =>
-                synchronous || frame != null ? image : SkeletonBox(width: size,height: size,circle: true),
+            frameBuilder: (ctx, image, frame, synchronous) {
+              if (synchronous) return image;
+              if (!showFallbackWhileLoading) {
+                return frame != null
+                    ? image
+                    : SkeletonBox(width: size, height: size, circle: true);
+              }
+              final reduced =
+                  MediaQuery.maybeDisableAnimationsOf(ctx) ?? false;
+              final duration = Duration(milliseconds: reduced ? 0 : 140);
+              return AnimatedSwitcher(
+                duration: duration,
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                layoutBuilder: (currentChild, previousChildren) => Stack(
+                  fit: StackFit.expand,
+                  alignment: Alignment.center,
+                  children: [
+                    ...previousChildren,
+                    if (currentChild != null) currentChild,
+                  ],
+                ),
+                child: frame != null
+                    ? KeyedSubtree(key: const ValueKey('photo'), child: image)
+                    : KeyedSubtree(
+                        key: const ValueKey('fallback'), child: fallback),
+              );
+            },
             errorBuilder: (_, error, stack) {
               onForegroundImageError?.call(error, stack);
               return fallback;

@@ -90,11 +90,53 @@ function isAppAsset(path) {
 
 const AVATAR_CACHE_NAME = 'chat-thofi-avatars-v1';
 const MAX_CACHED_AVATARS = 150;
+const AVATAR_FETCH_TIMEOUT_MS = 8000;
 
 function isAvatarOrCover(url) {
   const isKnownOrigin = url.origin === self.location.origin ||
     url.hostname === 'chat-tho-fi-vn-9s8u.onrender.com';
   return isKnownOrigin && /^\/api\/users\/[^/]+\/(?:avatar|cover)$/.test(url.pathname);
+}
+
+async function fetchWithTimeout(request, timeoutMs) {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return fetch(request, {signal: AbortSignal.timeout(timeoutMs)});
+  }
+  if (typeof AbortController === 'undefined') {
+    return fetch(request);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(request, {signal: controller.signal});
+  } finally {
+    if (typeof clearTimeout === 'function') clearTimeout(timer);
+  }
+}
+
+async function findFallbackCachedAvatar(cache, request, url) {
+  const byRequest = await cache.match(request, {ignoreSearch: true});
+  if (byRequest) return byRequest;
+  const byOriginPath = await cache.match(url.origin + url.pathname, {ignoreSearch: true});
+  if (byOriginPath) return byOriginPath;
+  if (url.origin !== self.location.origin) {
+    const byLocalPath = await cache.match(url.pathname, {ignoreSearch: true});
+    if (byLocalPath) return byLocalPath;
+  }
+  return null;
+}
+
+async function evictStaleAvatarVersions(cache, url) {
+  try {
+    if (typeof cache.keys !== 'function' || typeof cache.delete !== 'function') return;
+    const keys = await cache.keys();
+    for (const key of keys) {
+      const keyUrl = new URL(key.url);
+      if (keyUrl.pathname === url.pathname && keyUrl.href !== url.href) {
+        await cache.delete(key);
+      }
+    }
+  } catch (_) {}
 }
 
 async function trimAvatarCache(cache) {
@@ -122,21 +164,29 @@ self.addEventListener('fetch', event => {
   // Private uploads, API, media proxies, push workers and range requests remain under browser control.
   if (request.method !== 'GET' || request.headers.has('range')) return;
 
-  // Stale-While-Revalidate cache for user avatars/covers so startup paints photos instantly.
+  // Cache user avatars/covers: immutable hit for exact ?v= URLs, pathname fallback
+  // with background revalidation + old-version cleanup when ?v= changes, and bounded
+  // network timeout so cold-starting backends never stall startup.
   if (isAvatarOrCover(url)) {
     event.respondWith((async () => {
       const cache = await caches.open(AVATAR_CACHE_NAME);
-      const cached = await cache.match(request);
-      const revalidate = fetch(request).then(async response => {
-        if (response.ok) {
+      const hasVersionParam = url.searchParams.has('v') && url.searchParams.get('v') !== '';
+      const exactCached = await cache.match(request);
+      if (exactCached && hasVersionParam) {
+        return exactCached;
+      }
+      const fallbackCached = exactCached || (await findFallbackCachedAvatar(cache, request, url));
+      const revalidate = fetchWithTimeout(request, AVATAR_FETCH_TIMEOUT_MS).then(async response => {
+        if (response && response.ok) {
           await cache.put(request, response.clone());
-          trimAvatarCache(cache);
+          await evictStaleAvatarVersions(cache, url);
+          await trimAvatarCache(cache);
         }
         return response;
       }).catch(() => null);
-      if (cached) {
+      if (fallbackCached) {
         if (event.waitUntil) event.waitUntil(revalidate);
-        return cached;
+        return fallbackCached;
       }
       return (await revalidate) || Response.error();
     })());

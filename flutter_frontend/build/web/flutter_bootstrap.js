@@ -42,7 +42,7 @@ _flutter.buildConfig = {"engineRevision":"371f77202a73e8dff57a8b3bff75bca55c090a
 
 
 for (const build of _flutter.buildConfig.builds) {
-  if (build.mainJsPath) build.mainJsPath += '?v=ef1ab7c81468ed35';
+  if (build.mainJsPath) build.mainJsPath += '?v=8694dfc5582cb9fb';
 }
 const _bootConfig = {renderer: 'canvaskit', canvasKitBaseUrl: 'canvaskit/', useColorEmoji: true};
 _flutter.loader.load({

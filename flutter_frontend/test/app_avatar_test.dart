@@ -57,6 +57,40 @@ void main() {
     PaintingBinding.instance.imageCache.clear();
   });
 
+  testWidgets('initials fallback shows while loading instead of SkeletonBox and fades cleanly into photo', (tester) async {
+    final photo = DelayedPhoto();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: AppAvatar(
+            radius: 26,
+            backgroundColor: Colors.blue,
+            backgroundImage: photo,
+            child: const Text('TH'),
+          ),
+        ),
+      ),
+    ));
+    expect(find.text('TH'), findsOneWidget);
+    expect(find.byType(SkeletonBox), findsNothing);
+    final rect = tester.getRect(find.byType(AppAvatar));
+    expect(rect.size, const Size.square(52));
+
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawColor(Colors.green, BlendMode.src);
+    final image = await recorder.endRecording().toImage(32, 32);
+    photo.image.complete(ImageInfo(image: image));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.byType(SkeletonBox), findsNothing);
+    expect(find.text('TH'), findsNothing);
+    expect(find.byType(Image), findsOneWidget);
+    expect(tester.getRect(find.byType(AppAvatar)), rect);
+    await tester.pumpWidget(const SizedBox.shrink());
+    PaintingBinding.instance.imageCache.clear();
+  });
+
   testWidgets('reduced motion keeps placeholders still', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: MediaQuery(
       data: MediaQueryData(disableAnimations: true), child: SkeletonBox(width: 52, height: 52, circle: true))));

@@ -93,6 +93,34 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+      'retryKey retries failed items when enabled stays true without duplicating completed loads',
+      (tester) async {
+    final started = <ImageProvider>[];
+    var shouldFailFirst = true;
+    Future<void> load(ImageProvider image, BuildContext _) async {
+      started.add(image);
+      if (image == first && shouldFailFirst) throw StateError('miss offline');
+    }
+
+    Future<void> show(bool online) async {
+      await tester.pumpWidget(MaterialApp(
+          home: ImageWarmup(
+              images: const [first, cover],
+              enabled: true,
+              retryKey: online,
+              load: load)));
+      await tester.pump();
+    }
+
+    await show(false);
+    expect(started, [first, cover]);
+    shouldFailFirst = false;
+    await show(true);
+    expect(started, [first, cover, first]);
+    expect(tester.takeException(), isNull);
+  });
+
   test('warm images share the exact displayed profile cache keys', () async {
     const configuration = ImageConfiguration(devicePixelRatio: 3);
     const avatar = NetworkImage('https://example.com/me');

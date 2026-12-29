@@ -89,7 +89,8 @@ class AccountImageWarmup extends StatelessWidget {
           builder: (_, online, __) => ImageWarmup(
             key: ValueKey(data.userId),
             images: images,
-            enabled: online,
+            enabled: kIsWeb || online,
+            retryKey: online,
             concurrency: 6,
           ),
         );
@@ -105,10 +106,12 @@ class ImageWarmup extends StatefulWidget {
       {super.key,
       required this.images,
       this.enabled = true,
+      this.retryKey,
       this.concurrency = 2,
       this.load});
   final List<ImageProvider> images;
   final bool enabled;
+  final Object? retryKey;
   final int concurrency;
   @visibleForTesting
   final Future<void> Function(ImageProvider, BuildContext)? load;
@@ -131,7 +134,10 @@ class _ImageWarmupState extends State<ImageWarmup> {
   @override
   void didUpdateWidget(ImageWarmup oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!oldWidget.enabled && widget.enabled) _failed.clear();
+    if ((!oldWidget.enabled && widget.enabled) ||
+        (widget.retryKey != null && oldWidget.retryKey != widget.retryKey)) {
+      _failed.clear();
+    }
     _schedule();
   }
 

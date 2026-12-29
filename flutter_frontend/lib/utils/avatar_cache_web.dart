@@ -1,20 +1,58 @@
 import 'dart:async';
+import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 import 'package:flutter/painting.dart';
 import '../services/api_service.dart';
-import '../services/network_status.dart';
 import 'avatar_image.dart';
+
+const String _avatarCacheStorageName = 'chat-thofi-avatars-v1';
 
 final Set<String> _warmedWebUrls = <String>{};
 final Set<String> _inFlightWebUrls = <String>{};
 
 ImageProvider avatarImageProvider(String url) => NetworkImage(url);
 
+Future<void> _deleteFromBrowserAvatarCache(
+  bool Function(String reqUrl) matches,
+) async {
+  try {
+    if (!globalContext.has('caches')) return;
+    final caches = globalContext['caches'] as JSObject?;
+    if (caches == null) return;
+    final cache = await caches
+        .callMethod<JSPromise<JSAny?>>(
+          'open'.toJS,
+          _avatarCacheStorageName.toJS,
+        )
+        .toDart as JSObject?;
+    if (cache == null) return;
+    final keys = await cache
+        .callMethod<JSPromise<JSAny?>>('keys'.toJS)
+        .toDart as JSObject?;
+    if (keys == null) return;
+    final length = (keys['length'] as JSNumber?)?.toDartInt ?? 0;
+    for (var i = 0; i < length; i++) {
+      final request = keys.getProperty<JSAny?>(i.toJS) as JSObject?;
+      if (request == null) continue;
+      final reqUrl = (request['url'] as JSString?)?.toDart ?? '';
+      if (reqUrl.isNotEmpty && matches(reqUrl)) {
+        await cache
+            .callMethod<JSPromise<JSAny?>>('delete'.toJS, request)
+            .toDart;
+      }
+    }
+  } catch (_) {
+    // Cache Storage may be unavailable (e.g. private browsing / non-secure context).
+  }
+}
+
 Future<void> warmAvatarUrls(
   Iterable<String> urls, {
   int maxConcurrent = 6,
   bool decodeToImageCache = true,
 }) async {
-  if (!NetworkStatus.online.value) return;
+  // Do not skip when offline on Web: the Service Worker's chat-thofi-avatars-v1
+  // cache can still serve previously cached avatars immediately.
   final queue = <String>[];
   final seen = <String>{};
   for (final raw in urls) {
@@ -35,7 +73,6 @@ Future<void> warmAvatarUrls(
 
   Future<void> worker() async {
     while (cursor < queue.length) {
-      if (!NetworkStatus.online.value) return;
       final url = queue[cursor++];
       if (!_inFlightWebUrls.add(url)) continue;
       final completer = Completer<void>();
@@ -70,9 +107,7 @@ Future<void> warmAvatarUrls(
   await Future.wait(List.generate(workerCount, (_) => worker()));
 }
 
-Future<void> invalidateAvatarUrl(String url) async {
-  final formatted = ApiService.formatImageUrl(url);
-  if (formatted.isEmpty) return;
+void _evictAvatarMemory(String formatted) {
   _warmedWebUrls.remove(formatted);
   _inFlightWebUrls.remove(formatted);
   final provider = NetworkImage(formatted);
@@ -81,14 +116,36 @@ Future<void> invalidateAvatarUrl(String url) async {
   PaintingBinding.instance.imageCache.evict(resizeAvatar(provider, size: 384));
 }
 
+Future<void> invalidateAvatarUrl(String url) async {
+  final formatted = ApiService.formatImageUrl(url);
+  if (formatted.isEmpty) return;
+  _evictAvatarMemory(formatted);
+  final parsed = Uri.tryParse(formatted);
+  final matchByPath = parsed != null && parsed.query.isEmpty;
+  await _deleteFromBrowserAvatarCache((reqUrl) {
+    if (reqUrl == formatted) return true;
+    if (matchByPath) {
+      final reqUri = Uri.tryParse(reqUrl);
+      return reqUri != null &&
+          reqUri.origin == parsed.origin &&
+          reqUri.path == parsed.path;
+    }
+    return false;
+  });
+}
+
 Future<void> invalidateUserAvatars(String userId) async {
   if (userId.isEmpty) return;
   final marker = '/api/users/$userId/avatar';
   final matching = _warmedWebUrls.where((u) => u.contains(marker)).toList();
   for (final u in matching) {
-    await invalidateAvatarUrl(u);
+    _evictAvatarMemory(u);
   }
-  await invalidateAvatarUrl(marker);
+  final formattedMarker = ApiService.formatImageUrl(marker);
+  if (formattedMarker.isNotEmpty) {
+    _evictAvatarMemory(formattedMarker);
+  }
+  await _deleteFromBrowserAvatarCache((reqUrl) => reqUrl.contains(marker));
 }
 
 void clearAvatarMemory() {
