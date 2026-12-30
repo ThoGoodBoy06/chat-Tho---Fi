@@ -6,7 +6,7 @@ Read more: https://developer.mozilla.org/en-US/docs/Web/Security/Secure_Contexts
 _flutter.buildConfig = {"engineRevision":"f6344b75dcf861d8bf1f1322780b8811f982e31a","builds":[{"compileTarget":"dart2js","renderer":"canvaskit","mainJsPath":"main.dart.js"}]};
 
 for (const build of _flutter.buildConfig.builds) {
-  if (build.mainJsPath) build.mainJsPath += '?v=eefb5e2f08a9d874';
+  if (build.mainJsPath) build.mainJsPath += '?v=558ea2b25a77140d';
 }
 const _bootConfig = {renderer: 'canvaskit', canvasKitBaseUrl: 'canvaskit/', useColorEmoji: true};
 _flutter.loader.load({
@@ -19,6 +19,20 @@ _flutter.loader.load({
       });
     }
     const appRunner = await engineInitializer.initializeEngine(_bootConfig);
+    // Full-page Flutter creates its viewport when the first view attaches.
+    const restoreViewport = () => {
+      const viewport = document.querySelector('meta[flt-viewport]');
+      if (!viewport) return false;
+      if (!viewport.content.includes('viewport-fit=')) viewport.content += ', viewport-fit=cover';
+      return true;
+    };
+    if (!restoreViewport()) {
+      const observer = new MutationObserver(() => {
+        if (restoreViewport()) observer.disconnect();
+      });
+      observer.observe(document.head, {childList: true});
+      setTimeout(() => observer.disconnect(), 10000);
+    }
     await appRunner.runApp();
   }
 });

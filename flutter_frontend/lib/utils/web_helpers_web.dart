@@ -263,3 +263,16 @@ Future<void> replaceCallCamera(html.RtcPeerConnection? connection, html.MediaStr
     throw StateError('Không tìm thấy đường truyền camera.');
   } catch (_) { stopCallMedia(stream); rethrow; }
 }
+
+// Flutter 3.22 web may report zero padding in standalone iOS apps.
+// Let WebKit resolve the current inset, including changes on rotation.
+final _bottomInsetProbe = html.DivElement()
+  ..style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;'
+      'width:0;height:env(safe-area-inset-bottom, 0px);bottom:0;left:0';
+
+double webBottomInset() {
+  if (_bottomInsetProbe.parent == null) {
+    html.document.body?.append(_bottomInsetProbe);
+  }
+  return _bottomInsetProbe.getBoundingClientRect().height.toDouble();
+}

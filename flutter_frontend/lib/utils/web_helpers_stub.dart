@@ -51,3 +51,5 @@ Future<dynamic> requestCallCamera([String facingMode = 'user']) => Future.error(
 
 Future<void> replaceCallCamera(dynamic connection, dynamic stream) =>
     Future.error(UnsupportedError('Browser camera requires the web platform'));
+
+double webBottomInset() => 0;

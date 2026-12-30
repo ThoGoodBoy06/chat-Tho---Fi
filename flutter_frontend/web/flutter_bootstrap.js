@@ -15,6 +15,20 @@ _flutter.loader.load({
       });
     }
     const appRunner = await engineInitializer.initializeEngine(_bootConfig);
+    // Full-page Flutter creates its viewport when the first view attaches.
+    const restoreViewport = () => {
+      const viewport = document.querySelector('meta[flt-viewport]');
+      if (!viewport) return false;
+      if (!viewport.content.includes('viewport-fit=')) viewport.content += ', viewport-fit=cover';
+      return true;
+    };
+    if (!restoreViewport()) {
+      const observer = new MutationObserver(() => {
+        if (restoreViewport()) observer.disconnect();
+      });
+      observer.observe(document.head, {childList: true});
+      setTimeout(() => observer.disconnect(), 10000);
+    }
     await appRunner.runApp();
   }
 });

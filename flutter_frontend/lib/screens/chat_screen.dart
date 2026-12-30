@@ -1885,7 +1885,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
             child: content,
           ),
         ),
-        _buildMobileBottomBar(),
+        if (tabIndex != 3)
+          _buildMobileBottomBar()
+        else if (MediaQuery.viewInsetsOf(context).bottom == 0)
+          ListenableBuilder(
+            listenable: _aiFocusNode,
+            child: _buildMobileBottomBar(),
+            builder: (_, bar) => _aiFocusNode.hasFocus
+                ? const SizedBox.shrink()
+                : bar!,
+          ),
       ],
     );
   }
@@ -4576,6 +4585,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                       child: TextField(
                         controller: _aiTextController,
                         focusNode: _aiFocusNode,
+                        onTapOutside: (_) => _aiFocusNode.unfocus(),
                         minLines: 1,
                         maxLines: 4,
                         keyboardType: TextInputType.multiline,
@@ -7480,49 +7490,57 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
         color: scheme.surface,
         border: Border(top: BorderSide(color: dividerColor, width: 0.75)),
       ),
-      child: NavigationBarTheme(
-        data: NavigationBarTheme.of(context).copyWith(
-          height: 56,
-          indicatorColor: Colors.transparent,
-          overlayColor: WidgetStateProperty.all(scheme.primary.withOpacity(0.06)),
-          iconTheme: WidgetStateProperty.resolveWith((states) => IconThemeData(
-            size: 23,
-            color: states.contains(WidgetState.selected)
-                ? scheme.primary
-                : unselectedColor,
-          )),
-          labelTextStyle: WidgetStateProperty.resolveWith((states) => TextStyle(
-            fontFamily: AppTypography.family,
-            fontSize: 11,
-            height: 1.15,
-            fontWeight: states.contains(WidgetState.selected)
-                ? FontWeight.w700
-                : FontWeight.w500,
-            color: states.contains(WidgetState.selected)
-                ? scheme.primary
-                : unselectedColor,
-          )),
+      child: SafeArea(
+        top: false,
+        left: false,
+        right: false,
+        minimum: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom > 0 ? 0 : webBottomInset(),
         ),
-        child: NavigationBar(
-          height: 56,
-          elevation: 0,
-          selectedIndex: _currentTabIndex,
-          backgroundColor: scheme.surface,
-          surfaceTintColor: Colors.transparent,
-          indicatorColor: Colors.transparent,
-          indicatorShape: const StadiumBorder(),
-          animationDuration: Duration(
-            milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 160,
+        child: NavigationBarTheme(
+          data: NavigationBarTheme.of(context).copyWith(
+            height: 56,
+            indicatorColor: Colors.transparent,
+            overlayColor: WidgetStateProperty.all(scheme.primary.withOpacity(0.06)),
+            iconTheme: WidgetStateProperty.resolveWith((states) => IconThemeData(
+              size: 23,
+              color: states.contains(WidgetState.selected)
+                  ? scheme.primary
+                  : unselectedColor,
+            )),
+            labelTextStyle: WidgetStateProperty.resolveWith((states) => TextStyle(
+              fontFamily: AppTypography.family,
+              fontSize: 11,
+              height: 1.15,
+              fontWeight: states.contains(WidgetState.selected)
+                  ? FontWeight.w700
+                  : FontWeight.w500,
+              color: states.contains(WidgetState.selected)
+                  ? scheme.primary
+                  : unselectedColor,
+            )),
           ),
-          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-          onDestinationSelected: _switchTab,
-          destinations: [
-            NavigationDestination(tooltip: '', icon: destinationIcon(0, unread), label: 'Tin nhắn'),
-            NavigationDestination(tooltip: '', icon: destinationIcon(1, _pendingFriendRequestsCount), label: 'Danh bạ'),
-            NavigationDestination(tooltip: '', icon: NavigationIcon(2, selected: _currentTabIndex == 2), label: 'Tin tức'),
-            NavigationDestination(tooltip: '', icon: NavigationIcon(3, selected: _currentTabIndex == 3), label: 'Trợ lý AI'),
-            NavigationDestination(tooltip: '', icon: NavigationIcon(4, selected: _currentTabIndex == 4), label: 'Cá nhân'),
-          ],
+          child: NavigationBar(
+            height: 56,
+            elevation: 0,
+            selectedIndex: _currentTabIndex,
+            backgroundColor: scheme.surface,
+            surfaceTintColor: Colors.transparent,
+            indicatorColor: Colors.transparent,
+            indicatorShape: const StadiumBorder(),
+            animationDuration: Duration(
+              milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 160,
+            ),
+            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+            onDestinationSelected: _switchTab,
+            destinations: [
+              NavigationDestination(tooltip: '', icon: destinationIcon(0, unread), label: 'Tin nhắn'),
+              NavigationDestination(tooltip: '', icon: destinationIcon(1, _pendingFriendRequestsCount), label: 'Danh bạ'),
+              NavigationDestination(tooltip: '', icon: NavigationIcon(2, selected: _currentTabIndex == 2), label: 'Tin tức'),
+              NavigationDestination(tooltip: '', icon: NavigationIcon(3, selected: _currentTabIndex == 3), label: 'Trợ lý AI'),
+              NavigationDestination(tooltip: '', icon: NavigationIcon(4, selected: _currentTabIndex == 4), label: 'Cá nhân'),
+            ],
+          ),
         ),
       ),
     );
