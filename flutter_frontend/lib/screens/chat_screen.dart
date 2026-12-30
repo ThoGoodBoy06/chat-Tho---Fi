@@ -121,7 +121,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
   bool _shaderWarmed = false;
   Timer? _shaderWarmupTimer;
   int _currentTabIndex = 0; // 0: Tin nhắn, 1: Danh bạ, 2: Tin tức, 3: Trợ lý AI, 4: Cá nhân
-  final Set<int> _visitedTabs = {0};
+  final _tabViews = List<Widget>.filled(5, const SizedBox.shrink());
+  int _aiHistoryRevision = 0;
   late AnimationController _mobileChatSlideController;
   late Animation<double> _mobileChatSlideAnimation;
   ConversationModel? _activeMobileConversation;
@@ -238,16 +239,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
     try {
       HapticFeedback.selectionClick();
     } catch (_) {}
-    if (_currentTabIndex == index && _visitedTabs.contains(index)) return;
+    if (_currentTabIndex == index) return;
     setState(() {
-      _visitedTabs.add(index);
       _currentTabIndex = index;
     });
+    // Start once on entry so the first frame already reflects loading.
+    if (index == 3) _loadAiHistory(conversationId: _aiCurrentConversationId);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || _currentTabIndex != index) return;
       if (index == 1) _fetchPendingRequestsCount();
       if (index == 3) {
-        _loadAiHistory(forceReload: true);
         _loadAiSessions();
       }
     });
@@ -271,8 +272,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
     super.initState();
     _mobileChatSlideController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 240),
-      reverseDuration: const Duration(milliseconds: 210),
+      duration: const Duration(milliseconds: 180),
+      reverseDuration: const Duration(milliseconds: 160),
     );
     _mobileChatSlideAnimation = CurvedAnimation(
       parent: _mobileChatSlideController,
@@ -1547,12 +1548,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
   }
 
   Future<void> _loadAiHistory({String? conversationId, bool forceReload = false}) async {
-    if (conversationId == null && _hasLoadedAiHistory && !forceReload) return;
+    if (!mounted || (!forceReload && (_hasLoadedAiHistory || _isAiHistoryLoading))) return;
+    final revision = ++_aiHistoryRevision;
 
     if (mounted) setState(() => _isAiHistoryLoading = true);
     try {
       final res = await ApiService.getAiHistory(conversationId: conversationId);
-      if (mounted && res['success'] == true) {
+      if (!mounted || revision != _aiHistoryRevision) return;
+      if (res['success'] == true) {
         _hasLoadedAiHistory = true;
         setState(() {
           _aiCurrentConversationId = res['conversationId']?.toString();
@@ -1580,6 +1583,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
         if (mounted) setState(() => _isAiHistoryLoading = false);
       }
     } catch (e) {
+      if (!mounted || revision != _aiHistoryRevision) return;
       debugPrint('⚠️ Error _loadAiHistory: $e');
       if (mounted) setState(() => _isAiHistoryLoading = false);
     }
@@ -1606,6 +1610,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
       final newSession = await ApiService.createAiSession();
       if (newSession != null && mounted) {
         setState(() {
+          ++_aiHistoryRevision;
+          _isAiHistoryLoading = false;
+          _hasLoadedAiHistory = true;
           _aiCurrentConversationId = newSession['id']?.toString();
           _aiCurrentConversationName = newSession['name'] ?? 'Cuộc trò chuyện mới';
           _aiMessages.clear();
@@ -1640,7 +1647,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
       if (name != null && name.trim().isNotEmpty) {
         _aiCurrentConversationName = name;
       }
-      _isAiHistoryLoading = true;
+      _hasLoadedAiHistory = false;
     });
     _loadAiHistory(conversationId: id, forceReload: true);
   }
@@ -1665,7 +1672,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
 
   Future<void> _handleAiSend([String? presetText]) async {
     final text = (presetText ?? _aiTextController.text).trim();
-    if (text.isEmpty || _isAiLoading) return;
+    if (text.isEmpty || _isAiLoading || _isAiHistoryLoading) return;
     try {
       HapticFeedback.lightImpact();
     } catch (_) {}
@@ -1840,10 +1847,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
       }
     }
 
-    if (!_visitedTabs.contains(tabIndex)) {
-      return const SizedBox.shrink();
-    }
-
     Widget content;
     switch (tabIndex) {
       case 1: // Danh bạ
@@ -1888,7 +1891,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
   }
 
   Widget _buildBodyForCurrentTab(ChatProvider provider, bool isDesktop) {
-    _visitedTabs.add(_currentTabIndex);
+    // Reuse the exact widget for hidden tabs. Refresh on activation.
+    _tabViews[_currentTabIndex] = _buildTabContent(_currentTabIndex, provider, isDesktop);
     return IndexedStack(
       index: _currentTabIndex,
       children: List<Widget>.generate(5, (tabIndex) {
@@ -1896,7 +1900,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
         return TickerMode(
           enabled: isActive,
           child: RepaintBoundary(
-            child: _buildTabContent(tabIndex, provider, isDesktop),
+            child: _tabViews[tabIndex],
           ),
         );
       }),
@@ -1965,6 +1969,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
             // Kèm hiệu ứng kéo mép trái (Interactive Edge Swipe) như Messenger / Zalo
             if (isChatVisible && activeConv != null)
               Transform.translate(
+                key: ValueKey(activeConv.id),
                 offset: Offset(screenWidth * (1.0 - progress), 0),
                 child: GestureDetector(
                   behavior: HitTestBehavior.translucent,
@@ -2295,7 +2300,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                           )
                         : ListView.builder(
                             physics: _getAdaptiveScrollPhysics(context),
-                            cacheExtent: MediaQuery.sizeOf(context).width < 600 ? 640 : 900,
+                            cacheExtent: MediaQuery.sizeOf(context).width < 900 ? 200 : 450,
                             addAutomaticKeepAlives: false,
                             addRepaintBoundaries: true,
                             itemCount: filteredList.length,
@@ -3191,7 +3196,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                           controller: _scrollController,
                           reverse: true,
                           physics: _getAdaptiveScrollPhysics(context),
-                          cacheExtent: MediaQuery.sizeOf(context).width < 600 ? 640 : 900,
+                          cacheExtent: MediaQuery.sizeOf(context).width < 900 ? 200 : 450,
                         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                         addAutomaticKeepAlives: false,
                         addRepaintBoundaries: true,
@@ -4254,12 +4259,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
 
   // TAB 3: Trợ lý AI
   Widget _buildAiAssistantTab() {
-    if (!_hasLoadedAiHistory) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _loadAiHistory();
-        _loadAiSessions();
-      });
-    }
     final isDark = Provider.of<ThemeProvider>(context).isDarkMode;
     final bgColor = isDark ? const Color(0xFF0F172A) : Colors.white;
     final cardBgColor = isDark ? const Color(0xFF1E293B) : Colors.white;
@@ -4297,7 +4296,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                       ),
                     );
                     if (confirm == true) {
+                      final revision = ++_aiHistoryRevision;
                       await ApiService.resetAiHistory(conversationId: _aiCurrentConversationId);
+                      if (!mounted || revision != _aiHistoryRevision) return;
+                      _isAiHistoryLoading = false;
+                      _hasLoadedAiHistory = true;
                       setState(() {
                         _aiMessages.clear();
                         _aiMessages.add({'sender': 'ai', 'content': 'Đã làm mới cuộc hội thoại. Tôi có thể giúp gì cho bạn?'});
@@ -7480,7 +7483,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
       child: NavigationBarTheme(
         data: NavigationBarTheme.of(context).copyWith(
           height: 56,
-          labelPadding: const EdgeInsets.only(top: 1),
           indicatorColor: Colors.transparent,
           overlayColor: WidgetStateProperty.all(scheme.primary.withOpacity(0.06)),
           iconTheme: WidgetStateProperty.resolveWith((states) => IconThemeData(
@@ -7503,7 +7505,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
         ),
         child: NavigationBar(
           height: 56,
-          labelPadding: const EdgeInsets.only(top: 1),
           elevation: 0,
           selectedIndex: _currentTabIndex,
           backgroundColor: scheme.surface,

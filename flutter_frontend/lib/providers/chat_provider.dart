@@ -1179,6 +1179,7 @@ class ChatProvider extends ChangeNotifier {
               .toList();
           conversations = _deduplicateConversationList(loaded);
           for (final c in conversations.take(8)) {
+            if (_messagesCache.containsKey(c.id)) continue;
             final msgs = _loadLocalCachedMessages(c.id);
             if (msgs != null && msgs.isNotEmpty) {
               _messagesCache[c.id] = msgs;
@@ -1338,6 +1339,7 @@ class ChatProvider extends ChangeNotifier {
               await _persistConversationThemes();
             }
             for (final c in conversations.take(8)) {
+              if (_messagesCache.containsKey(c.id)) continue;
               final msgs = _loadLocalCachedMessages(c.id);
               if (msgs != null && msgs.isNotEmpty) {
                 _messagesCache[c.id] = msgs;

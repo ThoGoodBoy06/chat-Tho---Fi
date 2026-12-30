@@ -1,7 +1,7 @@
 'use strict';
 
 // Filled from release content, so a changed bundle always gets a fresh cache.
-const CACHE_NAME = 'chat-thofi-assets-8694dfc5582cb9fb';
+const CACHE_NAME = 'chat-thofi-assets-eefb5e2f08a9d874';
 const APP_SHELL = [
   '/',
   '/manifest.json',
@@ -237,7 +237,7 @@ self.addEventListener('fetch', event => {
   if (!isAppAsset(url.pathname)) return;
 
   // Cache-First strategy for core assets: CanvasKit wasm/js, localized fonts, app icons, JS bundles
-  if (url.searchParams.has('v') && url.searchParams.get('v') !== '8694dfc5582cb9fb') return;
+  if (url.searchParams.has('v') && url.searchParams.get('v') !== 'eefb5e2f08a9d874') return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
     const cached = (await cache.match(url.pathname)) || (await cache.match(request, {ignoreSearch: true}));

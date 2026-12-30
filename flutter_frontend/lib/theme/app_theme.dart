@@ -67,7 +67,6 @@ class AppTheme {
       navigationBarTheme: NavigationBarThemeData(
           height: 56,
           elevation: 0,
-          labelPadding: const EdgeInsets.only(top: 1),
           surfaceTintColor: Colors.transparent,
           backgroundColor: scheme.surface,
           indicatorColor: Colors.transparent,
