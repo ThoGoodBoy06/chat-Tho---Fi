@@ -1,3 +1,5 @@
+import '../widgets/liquid_glass.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoButton;
 import '../utils/conversation_search.dart';
 import '../widgets/contacts_workspace.dart';
 import '../widgets/account_image_warmup.dart';
@@ -1924,18 +1926,21 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
     final screenWidth = MediaQuery.sizeOf(context).width;
     // Build expensive content once per state change, outside animation ticks.
     final conversationList = RepaintBoundary(
-      child: Column(
-        children: [
-          Expanded(
-            child: MediaQuery.removePadding(
-              context: context,
-              removeBottom: true,
-              child: _buildChatList(provider),
-            ),
+      child: Stack(fit: StackFit.expand, children: [
+        MediaQuery.removePadding(context: context, removeBottom: true,
+          child: _buildChatList(provider)),
+        Positioned(left: 0, right: 0, bottom: 0, child: IgnorePointer(
+          child: Container(
+            height: 90 + max(MediaQuery.paddingOf(context).bottom, webBottomInset()),
+            decoration: BoxDecoration(gradient: LinearGradient(
+              begin: Alignment.topCenter, end: Alignment.bottomCenter,
+              colors: [bgColor.withOpacity(0), bgColor.withOpacity(.22), bgColor, bgColor],
+              stops: const [0, .32, .7, 1],
+            )),
           ),
-          _buildMobileBottomBar(),
-        ],
-      ),
+        )),
+        Align(alignment: Alignment.bottomCenter, child: _buildMobileBottomBar()),
+      ]),
     );
     final chatWindow = activeConv == null
         ? null
@@ -2156,9 +2161,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
       const LinearGradient(colors: [Color(0xFF007AFF), Color(0xFF5AC8FA)]),
       const LinearGradient(colors: [Color(0xFF5856D6), Color(0xFFAF52DE)]),
       const LinearGradient(colors: [Color(0xFFFF2D55), Color(0xFFFF6482)]),
-      const LinearGradient(colors: [Color(0xFFFF9500), Color(0xFFFFCC00)]),
-      const LinearGradient(colors: [Color(0xFF34C759), Color(0xFF30D158)]),
-      const LinearGradient(colors: [Color(0xFF00C7BE), Color(0xFF63E6E2)]),
+      const LinearGradient(colors: [Color(0xFFEA674B), Color(0xFFDA3E73)]),
+      const LinearGradient(colors: [Color(0xFF16AF92), Color(0xFF087C86)]),
+      const LinearGradient(colors: [Color(0xFF098FC1), Color(0xFF1258AC)]),
       const LinearGradient(colors: [Color(0xFFA28BFE), Color(0xFF6B4EFF)]),
     ];
     final index = key.hashCode.abs() % gradients.length;
@@ -2230,38 +2235,28 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
       child: Column(
         children: [
           TabHeading(title: 'Tin nhắn', showBrand: true, brandActions: [
-            IconButton(tooltip: 'Thông báo', icon: const Icon(Icons.notifications_none_rounded, size: 22),
+            IconButton(tooltip: 'Thông báo', icon: const Icon(CupertinoIcons.bell, size: 21),
               onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsScreen(onLogout: widget.onLogout, initialSection: 'notifications')))),
-            IconButton(tooltip: 'Quét mã QR', icon: const Icon(Icons.qr_code_scanner_rounded, size: 21),
+            IconButton(tooltip: 'Quét mã QR', icon: const Icon(CupertinoIcons.qrcode_viewfinder, size: 21),
               onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const QrScannerScreen()))),
-            IconButton(tooltip: 'Thêm bạn bè', icon: const Icon(Icons.person_add_alt_1_rounded, color: Color(0xFF0068FF), size: 22),
+            IconButton(tooltip: 'Thêm bạn bè', icon: const Icon(CupertinoIcons.person_add, color: Color(0xFF0068FF), size: 22),
               onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AddFriendScreen()))),
           ], actions: [
             IconButton.filled(tooltip: 'Nhắn mới', onPressed: () => _showNewChatDialog(provider),
               style: IconButton.styleFrom(backgroundColor: const Color(0xFF0068FF), foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13))),
-              icon: const Icon(Icons.edit_square, size: 21)),
+                shape: const CircleBorder()),
+              icon: const Icon(CupertinoIcons.square_pencil, size: 22)),
           ]),
-          TabSearch(controller: _searchController, hint: 'Tìm tên có dấu hoặc không dấu',
+          TabSearch(controller: _searchController, hint: 'Tìm cuộc trò chuyện',
             onChanged: (value) => setState(() => _searchQuery = value.trim())),
-          Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 10), child: Row(children: [
-            for (final section in [0, 1, 2]) Expanded(child: Padding(
-              padding: EdgeInsets.only(right: section == 2 ? 0 : 6),
-              child: TextButton(
-                onPressed: () {
-                  setState(() => _draftOnly = section == 2);
-                  provider.setShowUnreadOnly(section == 1);
-                },
-                style: TextButton.styleFrom(minimumSize: const Size(0, 44),
-                  backgroundColor: (_draftOnly ? 2 : provider.showUnreadOnly ? 1 : 0) == section ? const Color(0xFF0068FF) : cardBgColor,
-                  foregroundColor: (_draftOnly ? 2 : provider.showUnreadOnly ? 1 : 0) == section ? Colors.white : subTextColor,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13))),
-                child: FittedBox(fit: BoxFit.scaleDown, child: Text(section == 2 ? 'Nháp' : section == 0 ? 'Tất cả' : totalUnreadCount > 0 ? 'Chưa đọc ($totalUnreadCount)' : 'Chưa đọc',
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
-              ),
-            )),
-          ])),
-
+          WorkspaceSwitch(
+            labels: ['Tất cả', totalUnreadCount > 0 ? 'Chưa đọc ($totalUnreadCount)' : 'Chưa đọc', 'Nháp'],
+            selected: _draftOnly ? 2 : provider.showUnreadOnly ? 1 : 0,
+            onSelect: (i) {
+              setState(() => _draftOnly = i == 2);
+              provider.setShowUnreadOnly(i == 1);
+            },
+          ),
           // 3. Item Danh sách Chat (ListView.builder with RefreshIndicator)
           Expanded(
             child: provider.isLoadingConversations && provider.conversations.isEmpty
@@ -2312,6 +2307,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                             cacheExtent: MediaQuery.sizeOf(context).width < 900 ? 200 : 450,
                             addAutomaticKeepAlives: false,
                             addRepaintBoundaries: true,
+                            padding: EdgeInsets.only(bottom: MediaQuery.sizeOf(context).width < 900
+                                ? 88 + max(MediaQuery.paddingOf(context).bottom, webBottomInset()) : 0),
                             itemCount: filteredList.length,
                         itemBuilder: (context, index) {
                           final conv = filteredList[index];
@@ -2341,11 +2338,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                             },
                             hoverColor: isDark ? const Color(0xFF1E293B) : const Color(0x05000000),
                             child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
                               decoration: BoxDecoration(
                                 color: itemBg,
                                 border: Border(
-                                  bottom: BorderSide(color: borderColor, width: 1),
+                                  bottom: BorderSide(color: borderColor, width: .5),
                                 ),
                               ),
                               child: Row(
@@ -2478,8 +2475,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                                     child: PopupMenuButton<String>(
                                       padding: EdgeInsets.zero,
                                       icon: const Icon(
-                                        Icons.more_vert_rounded,
-                                        size: 20,
+                                        CupertinoIcons.ellipsis,
+                                        size: 19,
                                         color: Color(0xFF8E8E93),
                                       ),
                                       shape: RoundedRectangleBorder(
@@ -2914,7 +2911,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
     }
 
     final isDark = Provider.of<ThemeProvider>(context).isDarkMode;
-    final defaultBgColor = isDark ? const Color(0xFF0F172A) : Colors.white;
+    final defaultBgColor = isDark ? const Color(0xFF0F172A) : const Color(0xFFF4F8FF);
     final defaultHeaderBgColor = isDark ? const Color(0xFF1E293B) : Colors.white;
     final textColor = isDark ? Colors.white : const Color(0xFF050505);
     final subTextColor = isDark ? const Color(0xFF94A3B8) : const Color(0xFF65676B);
@@ -2934,25 +2931,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
       decoration: bgDecoration,
       child: Column(
         children: [
-          // A. Header Chat (56px, white/slate, shadow) - Filled Call & Video icons matching Messenger
           Container(
-            height: 56,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            decoration: BoxDecoration(
-              color: headerBgColor,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(isDark ? 0.3 : 0.05),
-                  blurRadius: 4,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
+            height: 62,
+            margin: const EdgeInsets.fromLTRB(9, 8, 9, 6),
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            decoration: lens(isDark, radius: 34, tint: headerBgColor),
             child: Row(
               children: [
                 if (!isDesktop)
                   IconButton(
-                    icon: Icon(Icons.chevron_left_rounded, color: primaryColor, size: 28),
+                    icon: Icon(CupertinoIcons.chevron_back, color: primaryColor, size: 28),
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                     onPressed: () {
@@ -3065,7 +3053,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                   ),
                 ),
                 IconButton(
-                  icon: Icon(Icons.phone_rounded, color: primaryColor, size: 20),
+                  icon: Icon(CupertinoIcons.phone, color: primaryColor, size: 22),
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                   visualDensity: VisualDensity.compact,
@@ -3073,7 +3061,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                   tooltip: 'Gọi thoại',
                 ),
                 IconButton(
-                  icon: Icon(Icons.videocam_rounded, color: primaryColor, size: 22),
+                  icon: Icon(CupertinoIcons.video_camera, color: primaryColor, size: 26),
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                   visualDensity: VisualDensity.compact,
@@ -3081,7 +3069,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                   tooltip: 'Gọi Video',
                 ),
                 IconButton(
-                  icon: Icon(Icons.info_outline, color: primaryColor, size: 20),
+                  icon: Icon(CupertinoIcons.info_circle, color: primaryColor, size: 20),
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                   visualDensity: VisualDensity.compact,
@@ -3765,17 +3753,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
             },
           ),
 
-          // D. Input Area: Filled icons matching user reference images (+, camera, gallery, mic, pill Aa + emoji, send/like)
           Container(
-            decoration: BoxDecoration(
-              color: headerBgColor,
-              border: Border(top: BorderSide(color: isDark ? const Color(0xFF334155) : const Color(0xFFE4E6EB))),
-            ),
+            decoration: lens(isDark, radius: 26, tint: headerBgColor),
+            margin: const EdgeInsets.fromLTRB(7, 4, 7, 6),
             child: SafeArea(
               top: false,
-              bottom: true,
+              minimum: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom > 0 ? 0 : webBottomInset()),
               child: Padding(
-                padding: const EdgeInsets.only(left: 8, right: 8, top: 8, bottom: 10),
+                padding: const EdgeInsets.only(left: 4, right: 4, top: 5, bottom: 5),
                 child: IconButtonTheme(
                 data: IconButtonThemeData(style: IconButton.styleFrom(
                   minimumSize: const Size(36, 48),
@@ -3919,7 +3904,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                                       },
                                       style: AppTypography.message.copyWith(color: textColor),
                                       decoration: InputDecoration(
-                                        hintText: 'Aa',
+                                        hintText: 'Tin nhắn',
                                         hintStyle: AppTypography.message.copyWith(color: subTextColor),
                                         // The surrounding pill owns the background and shape.
                                         // Override every themed border, including focus states.
@@ -4564,8 +4549,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
 
           // Input
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            color: cardBgColor,
+            margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            decoration: lens(isDark, radius: 30),
             child: SafeArea(
               top: false,
               child: Row(
@@ -4595,7 +4581,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                           hintText: _isAiLoading ? 'Chat AI đang suy nghĩ...' : 'Hỏi điều gì đó...',
                           hintStyle: AppTypography.body.copyWith(color: subTextColor),
                           filled: true,
-                          fillColor: inputBgColor,
+                          fillColor: inputBgColor.withOpacity(.4),
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(22), borderSide: BorderSide.none),
                           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                         ),
@@ -4612,7 +4600,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
                               height: 22,
                               child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0068FF)),
                             )
-                          : const Icon(Icons.send_rounded, color: Color(0xFF0068FF), size: 24),
+                          : const CircleAvatar(radius: 19, backgroundColor: Color(0xFF1266F4),
+                              child: Icon(CupertinoIcons.arrow_up, color: Colors.white, size: 22)),
                       tooltip: 'Gửi',
                       onPressed: _isAiLoading ? null : () => _handleAiSend(),
                     ),
@@ -7474,76 +7463,59 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver, Ti
   Widget _buildMobileBottomBar() {
     final unread = context.select<ChatProvider, int>((p) => p.totalUnreadCount);
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-    final unselectedColor =
-        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
-    final dividerColor =
-        isDark ? const Color(0xFF334155) : const Color(0xFFE5E7EB);
-    Widget destinationIcon(int index, int count) => Badge(
-      isLabelVisible: count > 0,
-      label: Text(count > 99 ? '99+' : '$count'),
-      child: NavigationIcon(index, selected: _currentTabIndex == index),
-    );
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: scheme.surface,
-        border: Border(top: BorderSide(color: dividerColor, width: 0.75)),
-      ),
-      child: SafeArea(
-        top: false,
-        left: false,
-        right: false,
-        minimum: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom > 0 ? 0 : webBottomInset(),
-        ),
-        child: NavigationBarTheme(
-          data: NavigationBarTheme.of(context).copyWith(
-            height: 56,
-            indicatorColor: Colors.transparent,
-            overlayColor: WidgetStateProperty.all(scheme.primary.withOpacity(0.06)),
-            iconTheme: WidgetStateProperty.resolveWith((states) => IconThemeData(
-              size: 23,
-              color: states.contains(WidgetState.selected)
-                  ? scheme.primary
-                  : unselectedColor,
-            )),
-            labelTextStyle: WidgetStateProperty.resolveWith((states) => TextStyle(
-              fontFamily: AppTypography.family,
-              fontSize: 11,
-              height: 1.15,
-              fontWeight: states.contains(WidgetState.selected)
-                  ? FontWeight.w700
-                  : FontWeight.w500,
-              color: states.contains(WidgetState.selected)
-                  ? scheme.primary
-                  : unselectedColor,
-            )),
-          ),
-          child: NavigationBar(
-            height: 56,
-            elevation: 0,
-            selectedIndex: _currentTabIndex,
-            backgroundColor: scheme.surface,
-            surfaceTintColor: Colors.transparent,
-            indicatorColor: Colors.transparent,
-            indicatorShape: const StadiumBorder(),
-            animationDuration: Duration(
-              milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 160,
-            ),
-            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-            onDestinationSelected: _switchTab,
-            destinations: [
-              NavigationDestination(tooltip: '', icon: destinationIcon(0, unread), label: 'Tin nhắn'),
-              NavigationDestination(tooltip: '', icon: destinationIcon(1, _pendingFriendRequestsCount), label: 'Danh bạ'),
-              NavigationDestination(tooltip: '', icon: NavigationIcon(2, selected: _currentTabIndex == 2), label: 'Tin tức'),
-              NavigationDestination(tooltip: '', icon: NavigationIcon(3, selected: _currentTabIndex == 3), label: 'Trợ lý AI'),
-              NavigationDestination(tooltip: '', icon: NavigationIcon(4, selected: _currentTabIndex == 4), label: 'Cá nhân'),
-            ],
-          ),
-        ),
-      ),
-    );
+    final dark = theme.brightness == Brightness.dark;
+    const labels = ['Tin nhắn', 'Danh bạ', 'Tin tức', 'Trợ lý AI', 'Cá nhân'];
+    const regular = [CupertinoIcons.chat_bubble_2, CupertinoIcons.person_2,
+      CupertinoIcons.news, CupertinoIcons.sparkles, CupertinoIcons.person_crop_circle];
+    const filled = [CupertinoIcons.chat_bubble_2_fill, CupertinoIcons.person_2_fill,
+      CupertinoIcons.news_solid, CupertinoIcons.sparkles, CupertinoIcons.person_crop_circle_fill];
+    final counts = [unread, _pendingFriendRequestsCount, 0, 0, 0];
+    final active = dark ? const Color(0xFF8CBFFF) : const Color(0xFF135FE0);
+    final muted = dark ? const Color(0xFFB2BED2) : const Color(0xFF5C687D);
+    Widget destination(int i) {
+      final selected = i == _currentTabIndex;
+      final color = selected ? active : muted;
+      final count = counts[i];
+      return Expanded(child: Semantics(selected: selected, button: true,
+        child: CupertinoButton(
+          padding: EdgeInsets.zero,
+          onPressed: () => _switchTab(i),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Badge(isLabelVisible: count > 0, label: Text(count > 99 ? '99+' : '$count'),
+              child: Icon(selected ? filled[i] : regular[i], color: color, size: 24)),
+            const SizedBox(height: 3),
+            Padding(padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: FittedBox(fit: BoxFit.scaleDown, child: Text(labels[i], maxLines: 1,
+                style: TextStyle(fontFamily: AppTypography.family, fontSize: 11,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500, color: color)))),
+          ]),
+        )));
+    }
+    final strip = RepaintBoundary(child: DecoratedBox(
+      decoration: lens(dark, radius: 38),
+      child: Padding(padding: const EdgeInsets.all(6),
+        child: SizedBox(key: const ValueKey("mobile-tab-strip"), height: 53, child: Stack(children: [
+          AnimatedAlign(alignment: Alignment(_currentTabIndex / 2 - 1, 0),
+            duration: Duration(milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 200),
+            curve: Curves.easeOutCubic,
+            child: FractionallySizedBox(widthFactor: .2, heightFactor: 1,
+              child: DecoratedBox(decoration: lens(dark, selected: true)))),
+          Positioned.fill(child: Row(children: List.generate(5, destination))),
+        ])),
+      )));
+    // Only the mobile inbox scrolls behind the controls. Limit the filter to
+    // the capsule and omit it for reduced motion or high contrast.
+    final blur = _currentTabIndex == 0 && !MediaQuery.disableAnimationsOf(context)
+        && !MediaQuery.highContrastOf(context);
+    return SafeArea(top: false, left: false, right: false,
+      minimum: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom > 0 ? 0 : webBottomInset()),
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(11, 6, 11, 8),
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(38),
+          boxShadow: const [BoxShadow(color: Color(0x20204487), blurRadius: 16, offset: Offset(0,5))]),
+        child: blur ? ClipRRect(borderRadius: BorderRadius.circular(38),
+          child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 7, sigmaY: 7), child: strip)) : strip,
+      ));
   }
 
   // --- TÍNH NĂNG GHIM, SỬA, CHUYỂN TIẾP TIN NHẮN ---

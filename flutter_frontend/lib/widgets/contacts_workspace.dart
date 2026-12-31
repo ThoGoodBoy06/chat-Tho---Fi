@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
@@ -115,48 +116,10 @@ class ContactsWorkspace extends StatelessWidget {
         ]),
         TabSearch(
             controller: controller, hint: 'Tìm bạn bè', onChanged: onQuery),
-        Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-            child: Row(children: [
-              Expanded(
-                  child: TextButton(
-                      onPressed: () {
-                        controller.clear();
-                        onQuery('');
-                      },
-                      style: TextButton.styleFrom(
-                          backgroundColor: const Color(0xFF0068FF),
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size(0, 44),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12))),
-                      child: const Text('Bạn bè',
-                          style: TextStyle(
-                              fontSize: 13, fontWeight: FontWeight.w600)))),
-              const SizedBox(width: 8),
-              Expanded(
-                  child: TextButton(
-                      onPressed: onRequests,
-                      style: TextButton.styleFrom(
-                          backgroundColor: pale,
-                          foregroundColor: muted,
-                          minimumSize: const Size(0, 44),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12))),
-                      child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Text('Lời mời',
-                                style: TextStyle(
-                                    fontSize: 13, fontWeight: FontWeight.w600)),
-                            if (pending > 0) ...[
-                              const SizedBox(width: 8),
-                              Badge(
-                                  label:
-                                      Text(pending > 99 ? '99+' : '$pending'))
-                            ],
-                          ]))),
-            ])),
+        WorkspaceSwitch(labels: ['Bạn bè', pending > 0 ? 'Lời mời ($pending)' : 'Lời mời'],
+            selected: 0, onSelect: (i) {
+              if (i == 1) { onRequests(); } else { controller.clear(); onQuery(''); }
+            }),
         Expanded(
             child: FutureBuilder<List<dynamic>>(
                 future: friends,
@@ -313,13 +276,13 @@ class ContactsWorkspace extends StatelessWidget {
                                         IconButton(
                                             tooltip: 'Gọi ${_name(u)}',
                                             onPressed: () => onCall(u),
-                                            icon: Icon(Icons.call_outlined,
+                                            icon: Icon(CupertinoIcons.phone,
                                                 size: 21, color: scheme.primary)),
                                         IconButton(
                                             tooltip: 'Nhắn tin cho ${_name(u)}',
                                             onPressed: () => onMessage(u),
                                             icon: Icon(
-                                                Icons.chat_bubble_outline_rounded,
+                                                CupertinoIcons.chat_bubble,
                                                 size: 21,
                                                 color: scheme.primary)),
                                         PopupMenuButton<String>(
@@ -327,7 +290,7 @@ class ContactsWorkspace extends StatelessWidget {
                                             padding: EdgeInsets.zero,
                                             constraints: const BoxConstraints(
                                                 minWidth: 130),
-                                            iconSize: 18,
+                                            icon: Icon(CupertinoIcons.ellipsis, color: muted, size: 19),
                                             onSelected: (_) => onRemove(u),
                                             itemBuilder: (_) => [
                                                   const PopupMenuItem(

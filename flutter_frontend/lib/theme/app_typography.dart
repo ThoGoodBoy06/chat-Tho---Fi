@@ -6,10 +6,10 @@ class AppTypography {
   static const emojiFallback = ['Noto Color Emoji'];
 
   static const workspaceTitle = TextStyle(
-      fontFamily: family, fontSize: 27, fontWeight: FontWeight.w700,
-      height: 1.25, letterSpacing: 0);
+      fontFamily: family, fontSize: 32, fontWeight: FontWeight.w800,
+      height: 1.25, letterSpacing: -0.85);
   static const listTitle = TextStyle(
-      fontFamily: family, fontSize: 15, fontWeight: FontWeight.w600,
+      fontFamily: family, fontSize: 16, fontWeight: FontWeight.w600,
       height: 1.35, letterSpacing: 0);
   static const body = TextStyle(
       fontFamily: family, fontSize: 15, fontWeight: FontWeight.w400,
@@ -21,11 +21,11 @@ class AppTypography {
       fontFamily: family, fontSize: 15, fontWeight: FontWeight.w700,
       height: 1.35, letterSpacing: 0);
   static const welcomeTitle = TextStyle(
-      fontFamily: family, fontSize: 22, fontWeight: FontWeight.w700,
+      fontFamily: family, fontSize: 24, fontWeight: FontWeight.w700,
       height: 1.25, letterSpacing: 0);
   static const message = TextStyle(
-      fontFamily: family, fontSize: 16, fontWeight: FontWeight.w600,
-      height: 1.3, letterSpacing: -0.15);
+      fontFamily: family, fontSize: 16, fontWeight: FontWeight.w400,
+      height: 1.35, letterSpacing: -0.15);
 
   static TextStyle? _normalize(TextStyle? style) => style?.copyWith(
       fontFamily: family, fontFamilyFallback: emojiFallback, letterSpacing: 0);

@@ -355,11 +355,18 @@ class _ProfileTabState extends State<ProfileTab> {
         ListTile(
           minVerticalPadding: 8,
           contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-          leading: Icon(icon,
-              size: 23,
-              color: danger
-                  ? const Color(0xFFDC3545)
-                  : Theme.of(context).colorScheme.onSurface),
+          leading: Container(
+            width: 33, height: 33,
+            decoration: BoxDecoration(
+              color: danger ? const Color(0xFFE24958) : switch (icon) {
+                Icons.bookmark_outline_rounded => const Color(0xFF745CE0),
+                Icons.notifications_none_rounded => const Color(0xFFF0644A),
+                Icons.palette_outlined => const Color(0xFF098A95),
+                Icons.lock_outline_rounded => const Color(0xFF53637D),
+                _ => const Color(0xFF236EF3),
+              },
+              borderRadius: BorderRadius.circular(10)),
+            child: Icon(icon, size: 20, color: Colors.white)),
           title: Text(label,
               style: AppTypography.menuLabel
                   .copyWith(color: danger ? const Color(0xFFDC3545) : null)),

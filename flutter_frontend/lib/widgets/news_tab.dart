@@ -117,40 +117,9 @@ class _NewsTabState extends State<NewsTab> with WidgetsBindingObserver {
                       icon: const Icon(Icons.refresh_rounded,
                           color: Color(0xFF0068FF))),
                 ]),
-                Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Row(
-                      children: _categories.entries
-                          .map((entry) => Expanded(
-                                  child: Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 4),
-                                child: TextButton(
-                                  onPressed: () =>
-                                      setState(() => _category = entry.key),
-                                  style: TextButton.styleFrom(
-                                    minimumSize: const Size(0, 44),
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 4),
-                                    foregroundColor: _category == entry.key
-                                        ? Colors.white
-                                        : muted,
-                                    backgroundColor: _category == entry.key
-                                        ? const Color(0xFF0068FF)
-                                        : dark
-                                            ? const Color(0xFF1E293B)
-                                            : const Color(0xFFF2F5FA),
-                                    shape: RoundedRectangleBorder(
-                                        borderRadius:
-                                            BorderRadius.circular(12)),
-                                  ),
-                                  child: Text(entry.value,
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.w600)),
-                                ),
-                              )))
-                          .toList(),
-                    )),
+                WorkspaceSwitch(labels: _categories.values.toList(),
+                  selected: _categories.keys.toList().indexOf(_category),
+                  onSelect: (i) => setState(() => _category = _categories.keys.elementAt(i))),
                 Padding(
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 10),
                     child: Row(children: [
@@ -313,8 +282,8 @@ class NewsArticleRow extends StatelessWidget {
                       style:
                           TextStyle(fontSize: 13, color: muted, height: 1.4))),
         ])),
-        const SizedBox(width: 14),
-        SizedBox(
+        if (loading || article!.imageUrl != null) const SizedBox(width: 14),
+        if (loading || article!.imageUrl != null) SizedBox(
             width: 88,
             height: 88,
             child: ClipRRect(
@@ -374,31 +343,19 @@ class NewsLeadArticle extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              ClipRRect(
-                  borderRadius: BorderRadius.circular(18),
-                  child: AspectRatio(
-                    aspectRatio: 1.65,
-                    child: article == null
-                        ? const SkeletonBox(borderRadius: 18)
-                        : article!.imageUrl == null
-                            ? ColoredBox(
-                                color: muted.withOpacity(0.08),
-                                child: Icon(Icons.newspaper_rounded,
-                                    color: muted, size: 40))
-                            : Image.network(
-                                '${ApiService.baseUrl}/news/image/${Uri.encodeComponent(article!.id)}',
-                                fit: BoxFit.cover,
-                                cacheWidth: kIsWeb ? null : 1200,
-                                frameBuilder: (_, child, frame, synchronous) =>
-                                    synchronous || frame != null
-                                        ? child
-                                        : const SkeletonBox(borderRadius: 18),
-                                errorBuilder: (_, __, ___) => ColoredBox(
-                                    color: muted.withOpacity(0.08),
-                                    child: Icon(Icons.newspaper_rounded,
-                                        color: muted, size: 40))),
-                  )),
-              const SizedBox(height: 14),
+              if (article == null || article!.imageUrl != null) ...[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: article == null
+                    ? const AspectRatio(aspectRatio: 1.65, child: SkeletonBox(borderRadius: 20))
+                    : Image.network(
+                        '${ApiService.baseUrl}/news/image/${Uri.encodeComponent(article!.id)}',
+                        fit: BoxFit.cover, cacheWidth: kIsWeb ? null : 1200,
+                        frameBuilder: (_, child, frame, sync) => AspectRatio(aspectRatio: 1.65,
+                          child: sync || frame != null ? child : const SkeletonBox(borderRadius: 20)),
+                        errorBuilder: (_, __, ___) => const SizedBox.shrink())),
+                const SizedBox(height: 14),
+              ],
               article == null
                   ? const SkeletonBox(width: 160, height: 14)
                   : Text(

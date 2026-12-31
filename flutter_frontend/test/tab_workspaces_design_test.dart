@@ -126,11 +126,11 @@ void main() {
           expect(label.style?.fontFamily, 'Roboto', reason: text);
           expect(label.style?.fontSize, size, reason: text);
           expect(label.style?.fontWeight, weight, reason: text);
-          expect(label.style?.letterSpacing, 0, reason: text);
+          expect(label.style?.letterSpacing, size == 32 ? -.85 : 0, reason: text);
         }
-        expectTextRole('Tin nhắn', 27, FontWeight.w700);
-        expectTextRole('Minh Khang', 15, FontWeight.w600);
-        final bar = find.byType(NavigationBar);
+        expectTextRole('Tin nhắn', 32, FontWeight.w800);
+        expectTextRole('Minh Khang', 16, FontWeight.w600);
+        final bar = find.byKey(const ValueKey('mobile-tab-strip'));
         final bounds = tester.getRect(bar);
         const tabNames = [
           'Tin nhắn',
@@ -168,23 +168,21 @@ void main() {
 
         expect(tester.takeException(), isNull);
         for (var index = 1; index < 5; index++) {
-          tester
-              .widget<NavigationBar>(find.byType(NavigationBar))
-              .onDestinationSelected!(index);
+          await tester.tap(find.descendant(of: bar, matching: find.text(tabNames[index])));
           await settle();
           expect(tester.takeException(), isNull, reason: 'tab $index');
           expectSharedFont(tester, 'tab $index');
           if (index == 1) {
-            expectTextRole('Danh bạ', 27, FontWeight.w700);
-            expectTextRole('Nguyễn Minh Khang', 15, FontWeight.w600,
+            expectTextRole('Danh bạ', 32, FontWeight.w800);
+            expectTextRole('Nguyễn Minh Khang', 16, FontWeight.w600,
                 within: find.byType(ListTile));
             expect(find.text('Đang hoạt động'), findsOneWidget);
             expect(find.text('Bạn bè'), findsOneWidget);
             expect(find.byTooltip('Gọi Nguyễn Minh Khang'), findsOneWidget);
           }
           if (index == 3) {
-            expectTextRole('Trợ lý AI', 27, FontWeight.w700);
-            expectTextRole('Viết một lời chúc', 15, FontWeight.w600);
+            expectTextRole('Trợ lý AI', 32, FontWeight.w800);
+            expectTextRole('Viết một lời chúc', 16, FontWeight.w600);
             await tester.ensureVisible(find.text('Viết một lời chúc'));
             await tester.tap(find.text('Viết một lời chúc'));
             await settle();
@@ -199,6 +197,8 @@ void main() {
                     .text,
                 contains('sinh nhật'));
             tester.testTextInput.hide();
+            FocusManager.instance.primaryFocus?.unfocus();
+            await settle();
           }
           if (index == 4) {
             expect(find.text('Sửa ảnh bìa'), findsOneWidget);

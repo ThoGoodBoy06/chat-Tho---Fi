@@ -39,7 +39,7 @@ void main() {
   });
 
   testWidgets(
-      'mobile bottom tab bar sits flush at the bottom of the screen including iPhone safe area',
+      'floating mobile tabs stay above the iPhone home indicator',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -78,17 +78,15 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
 
-    final navFinder = find.byType(NavigationBar);
+    final navFinder = find.byKey(const ValueKey('mobile-tab-strip'));
     expect(navFinder, findsOneWidget);
     final navRect = tester.getRect(navFinder);
-    final navWidget = tester.widget<NavigationBar>(navFinder);
-
-    // Anchored flush to bottom edge (844.0) with no SafeArea gap underneath!
-    expect(navRect.bottom, closeTo(844.0, 0.5));
-    // Compact 56px bar height + 34px iPhone home indicator inset = 90px total.
-    expect(navWidget.height, 56);
-    expect(navRect.height, closeTo(90.0, 1.0));
-    expect(navWidget.indicatorColor, Colors.transparent);
+    expect(navRect.height, 53);
+    expect(navRect.bottom, lessThanOrEqualTo(844 - 34));
+    expect(navRect.bottom, greaterThan(844 - 34 - 20));
+    for (final label in ['Tin nhắn', 'Danh bạ', 'Tin tức', 'Trợ lý AI', 'Cá nhân']) {
+      expect(find.descendant(of: navFinder, matching: find.text(label)), findsOneWidget);
+    }
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());
